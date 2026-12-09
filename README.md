@@ -1,14 +1,40 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="keifu-tui logo" width="88">
+  </picture>
+</p>
+
 # keifu-tui
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="https://img.shields.io/npm/v/@taisukey/keifu-tui" alt="npm version"></a>
+  <a href="https://github.com/taisukey/keifu-tui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/taisukey/keifu-tui" alt="License: MIT"></a>
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="docs/try-button.svg" alt="Try keifu-tui in your terminal with npx"></a>
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="README.ja.md">日本語</a>
+</p>
 
 **The terminal layer for [keifu](https://github.com/taisukey/keifu).**
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies.
+Written in TypeScript. Zero runtime dependencies. One file, 5.4 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
-[日本語 README](README.ja.md)
+**Try it on the sample data** (no install):
+
+```sh
+curl -O https://raw.githubusercontent.com/taisukey/keifu-tui/main/examples/sample-parts.json
+npx @taisukey/keifu-tui sample-parts.json
+```
+
+The same grammar in a browser: the [keifu live demo](https://taisukey.github.io/keifu/).
 
 ## Install
 
@@ -78,6 +104,18 @@ npm run build
 ```
 
 The source is a single TypeScript file, `src/keifu-tui.ts`. The view renderers are pure string builders and are exported for testing and reuse.
+
+The TUI shell is hand-rolled ANSI — no Ink, no OpenTUI. The comparison and the triggers for revisiting that choice are recorded in [DECISION-tui-renderer.md](DECISION-tui-renderer.md).
+
+## The family
+
+One grammar, a renderer for each role:
+
+- [keifu](https://github.com/taisukey/keifu) — 2D in the browser, to read
+- [keifu-3d](https://github.com/taisukey/keifu-3d) — 3D, to look at
+- keifu-tui — the terminal, to check from a shell (this repo)
+- [ohgi](https://github.com/taisukey/ohgi) — sunburst / icicle views of the same trees
+- [holon](https://github.com/taisukey/holon) — tree exploration where every part can become the whole
 
 ## License
 

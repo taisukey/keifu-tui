@@ -1,14 +1,40 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img src="docs/logo-light.svg" alt="keifu-tui ロゴ" width="88">
+  </picture>
+</p>
+
 # keifu-tui
 
-**[keifu](https://github.com/taisukey/keifu) の端末の層。**
+<p align="center">
+  <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="https://img.shields.io/npm/v/@taisukey/keifu-tui" alt="npm version"></a>
+  <a href="https://github.com/taisukey/keifu-tui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/taisukey/keifu-tui" alt="License: MIT"></a>
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="docs/try-button.svg" alt="npx で keifu-tui をターミナルで試す"></a>
+</p>
 
-keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口として端末を足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
+<p align="center">
+  <a href="README.md">English</a> · <b>日本語</b>
+</p>
 
-TypeScript 製。実行時の依存はゼロです。
+**[keifu](https://github.com/taisukey/keifu) のターミナルの層。**
+
+keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
+
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 5.4 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
-[English README](README.md)
+**サンプルデータで試す**（インストール不要）：
+
+```sh
+curl -O https://raw.githubusercontent.com/taisukey/keifu-tui/main/examples/sample-parts.json
+npx @taisukey/keifu-tui sample-parts.json
+```
+
+同じ文法をブラウザで見るなら [keifu のライブデモ](https://taisukey.github.io/keifu/) へ。
 
 ## インストール
 
@@ -53,7 +79,7 @@ keifu-tui data.json --print --view graph
 
 ## TUI の画面
 
-端末では、keifu-tui は代替画面に全画面の TUI を開きます。上にビューのタブと件数、左ペインに現在のビュー、右ペインに選択中のノードの詳細、下にキーバー。選択行はハイライトされ、詳細ペインが追随します。リサイズで描き直し、選択が見えるようスクロールします。
+ターミナルでは、keifu-tui は代替画面に全画面の TUI を開きます。上にビューのタブと件数、左ペインに現在のビュー、右ペインに選択中のノードの詳細、下にキーバー。選択行はハイライトされ、詳細ペインが追随します。リサイズで描き直し、選択が見えるようスクロールします。
 
 ## キー（対話モード）
 
@@ -63,11 +89,11 @@ keifu-tui data.json --print --view graph
 | `↑` `↓` または `j` `k` | 選択移動（詳細パネルが追随します） |
 | `q` | 終了 |
 
-標準出力が端末でない場合（パイプ、ファイル、エージェント）は、選んだビューを素のテキストで出力して終了します。エスケープコードは混ざらず、対話で止まることもありません。
+標準出力がターミナルでない場合（パイプ、ファイル、エージェント）は、選んだビューを素のテキストで出力して終了します。エスケープコードは混ざらず、対話で止まることもありません。
 
-## なぜ端末ビューなのか
+## なぜターミナルビューなのか
 
-JS の可視化ライブラリの多くは、Web の内側で描く口を増やします。SVG、Canvas、WebGL、サーバ側の画像化まで。端末は汎用ウィジェットの別の生態系でした。文法を持ったライブラリが自分の端末の層まで持つ例は少なく、系譜データでは、シェルの中にいる時にこそ手が伸びる層です。何が変わったか、部品が何を含むか、それがどこに使われるかを、ブラウザを開かずに確かめられます。
+JS の可視化ライブラリの多くは、Web の内側で描く口を増やします。SVG、Canvas、WebGL、サーバ側の画像化まで。ターミナルは汎用ウィジェットの別の生態系でした。文法を持ったライブラリが自分のターミナルの層まで持つ例は少なく、系譜データでは、シェルの中にいる時にこそ手が伸びる層です。何が変わったか、部品が何を含むか、それがどこに使われるかを、ブラウザを開かずに確かめられます。
 
 ## 開発
 
@@ -78,6 +104,18 @@ npm run build
 ```
 
 ソースは TypeScript の単一ファイル `src/keifu-tui.ts` です。ビューの描画は文字列を返すだけの関数で、テストと再利用のために公開しています。
+
+TUI の殻は ANSI の自作で、Ink も OpenTUI も使っていません。比較の数字と、乗り換えを考える引き金は [DECISION-tui-renderer.md](DECISION-tui-renderer.md) に記録してあります。
+
+## 一家
+
+文法は1つ、役割ごとに描く口を分けます。
+
+- [keifu](https://github.com/taisukey/keifu) — ブラウザの 2D、読むため
+- [keifu-3d](https://github.com/taisukey/keifu-3d) — 3D、眺めるため
+- keifu-tui — ターミナル、シェルから確認するため（この repo）
+- [ohgi](https://github.com/taisukey/ohgi) — 同じ木のサンバースト／icicle 表示
+- [holon](https://github.com/taisukey/holon) — どの部分も全体になれる木の探索
 
 ## ライセンス
 

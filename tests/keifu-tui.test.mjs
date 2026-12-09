@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, viewOrder } from "../dist/keifu-tui.js";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, viewOrder, strWidth } from "../dist/keifu-tui.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sample = join(root, "examples/sample-parts.json");
@@ -54,6 +54,15 @@ test("TUI frame has panes, tabs, detail and a status bar", () => {
   assert.match(frame, /q quit/);
   assert.match(frame, /3\/8/);
   for (const line of frame.split("\n")) assert.ok([...line].length <= 100, `line too wide: ${line}`);
+});
+
+test("CJK width: Japanese labels count double and panes stay aligned", () => {
+  assert.equal(strWidth("ピストン"), 8);
+  assert.equal(strWidth("Piston"), 6);
+  assert.equal(strWidth("部品A"), 5);
+  const ja = { nodes: [{ id: "a", label: "エンジン組立", group: "設計", day: 0 }, { id: "b", label: "ピストン", group: "試作", day: 1 }], edges: [{ from: "a", to: "b", qty: 1 }] };
+  const frame = renderFrame(ja, "tree", "b", 80, 16);
+  for (const line of frame.split("\n")) assert.equal(strWidth(line), 80, `misaligned: ${line}`);
 });
 
 test("viewOrder follows the tree walk", () => {

@@ -53,6 +53,9 @@ export interface FrameLine {
 export declare function viewLines(data: KeifuData, view: View): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
 export declare function viewOrder(data: KeifuData, view: View): string[];
+/** Display width of one code point: 2 for East-Asian wide / fullwidth / emoji, 0 for combining & controls, else 1. A small wcwidth, no dependency. */
+export declare function charWidth(cp: number): number;
+export declare function strWidth(s: string): number;
 export interface Frame {
     header: string;
     top: string;

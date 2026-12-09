@@ -71,7 +71,7 @@ JS の可視化ライブラリの多くは、Web の内側で描く口を増や�
 
 ```sh
 npm install
-npm test        # tsc でビルドしてから node --test（テスト7件）
+npm test        # tsc でビルドしてから node --test（テスト10件）
 npm run build
 ```
 

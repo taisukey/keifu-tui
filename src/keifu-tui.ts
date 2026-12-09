@@ -224,11 +224,40 @@ export function viewOrder(data: KeifuData, view: View): string[] {
   return seen;
 }
 
-const visLen = (s: string) => [...s].length;
+/** Display width of one code point: 2 for East-Asian wide / fullwidth / emoji, 0 for combining & controls, else 1. A small wcwidth, no dependency. */
+export function charWidth(cp: number): number {
+  if (cp === 0) return 0;
+  if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0;
+  if (cp >= 0x300 && cp <= 0x36f) return 0; // combining diacritics
+  if (
+    (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+    (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals … Yi
+    (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
+    (cp >= 0xf900 && cp <= 0xfaff) || // CJK compatibility ideographs
+    (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK compatibility forms
+    (cp >= 0xff00 && cp <= 0xff60) || // fullwidth forms
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x1f300 && cp <= 0x1faff) || // emoji blocks
+    (cp >= 0x20000 && cp <= 0x3fffd) // CJK extension planes
+  ) return 2;
+  return 1;
+}
+export function strWidth(s: string): number {
+  let w = 0;
+  for (const ch of s) w += charWidth(ch.codePointAt(0)!);
+  return w;
+}
+const visLen = (s: string) => strWidth(s);
 function fit(s: string, w: number): string {
-  const chars = [...s];
-  if (chars.length > w) return chars.slice(0, Math.max(0, w - 1)).join("") + "…";
-  return s + " ".repeat(w - chars.length);
+  if (strWidth(s) <= w) return s + " ".repeat(w - strWidth(s));
+  let out = "";
+  let used = 0;
+  for (const ch of s) {
+    const cw = charWidth(ch.codePointAt(0)!);
+    if (used + cw > w - 1) break;
+    out += ch; used += cw;
+  }
+  return out + "…" + " ".repeat(Math.max(0, w - used - 1));
 }
 function wrap(s: string, w: number): string[] {
   const out: string[] = [];
@@ -236,7 +265,7 @@ function wrap(s: string, w: number): string[] {
   for (const word of s.split(" ")) {
     if (visLen(cur) + visLen(word) + 1 > w && cur) { out.push(cur); cur = word; }
     else cur = cur ? cur + " " + word : word;
-    while (visLen(cur) > w) { out.push([...cur].slice(0, w).join("")); cur = [...cur].slice(w).join(""); }
+    while (visLen(cur) > w) { const head = fit(cur, w).replace(/…? *$/, ""); out.push(head); cur = [...cur].slice([...head].length).join(""); }
   }
   if (cur || !out.length) out.push(cur);
   return out;

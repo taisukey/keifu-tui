@@ -71,7 +71,7 @@ Most JavaScript visualization libraries add renderers inside the web: SVG, Canva
 
 ```sh
 npm install
-npm test        # builds with tsc, then runs node --test (7 tests)
+npm test        # builds with tsc, then runs node --test (10 tests)
 npm run build
 ```
 

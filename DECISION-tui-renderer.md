@@ -30,8 +30,11 @@ notes (Oct–Nov 2026 crawls); our own `npm pack` / gzip measurements.
 
 ## Known debt of the hand-rolled shell (honest list)
 
-- Width counting is by code point: CJK / emoji labels can misalign.
-  Frameworks handle string width properly.
+- Width counting started by code point; a small wcwidth (CJK /
+  fullwidth / emoji = 2) was added the same day with an alignment
+  test on Japanese labels. Exotic cases (flags, ZWJ sequences,
+  ambiguous-width terminals) can still misalign — frameworks
+  handle those more completely.
 - No mouse, no text input (search) yet, no cell diffing (full repaint).
 - Key parsing is raw escape sequences; terminal quirks land on us.
 

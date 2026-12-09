@@ -6,6 +6,8 @@ keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割�
 
 TypeScript 製。実行時の依存はゼロです。
 
+![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
+
 [English README](README.md)
 
 ## インストール

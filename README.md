@@ -6,6 +6,8 @@ keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` �
 
 Written in TypeScript. Zero runtime dependencies.
 
+![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
+
 [日本語 README](README.ja.md)
 
 ## Install

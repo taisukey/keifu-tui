@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, viewOrder } from "../dist/keifu-tui.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const sample = join(root, "examples/sample-parts.json");
+const data = JSON.parse((await import("node:fs")).readFileSync(sample, "utf8"));
+
+test("tree starts at the root and nests children with qty", () => {
+  const out = renderTree(data);
+  assert.match(out, /^Project/m);
+  assert.match(out, /Engine assembly/);
+  assert.match(out, /Bolt M6 ×4/);
+  assert.match(out, /Circlip ×2/);
+});
+
+test("list groups by group", () => {
+  const out = renderList(data);
+  assert.match(out, /## design/);
+  assert.match(out, /## verify/);
+  assert.match(out, /Piston/);
+});
+
+test("timeline uses dates and events", () => {
+  const out = renderTimeline(data);
+  assert.match(out, /Day 0 2026-01-01/);
+  assert.match(out, /Design — the overall structure/);
+  assert.match(out, /Day 2 2026-01-03/);
+});
+
+test("graph shows adjacency both ways", () => {
+  const out = renderGraph(data);
+  assert.match(out, /Engine assembly/);
+  assert.match(out, /→ Piston, Crankshaft, Cylinder/);
+  assert.match(out, /← Engine assembly/);
+});
+
+test("parseArgs defaults and view validation", () => {
+  assert.equal(parseArgs(["x.json"]).view, "tree");
+  assert.equal(parseArgs(["x.json", "--view=list"]).view, "list");
+  assert.throws(() => parseArgs(["x.json", "--view=nope"]), /unknown view/);
+});
+
+test("TUI frame has panes, tabs, detail and a status bar", () => {
+  const frame = renderFrame(data, "tree", "pst", 100, 24);
+  assert.match(frame, /\[tree\]/);
+  assert.match(frame, /┌─+┬─+┐/);
+  assert.match(frame, /└─+┴─+┘/);
+  assert.match(frame, /Piston/);
+  assert.match(frame, /parents:/);
+  assert.match(frame, /q quit/);
+  assert.match(frame, /3\/8/);
+  for (const line of frame.split("\n")) assert.ok([...line].length <= 100, `line too wide: ${line}`);
+});
+
+test("viewOrder follows the tree walk", () => {
+  assert.deepEqual(viewOrder(data, "tree"), ["proj", "eng", "pst", "clip", "crk", "cyl", "gsk", "blt"]);
+});
+
+test("CLI --print renders in a pipe", () => {
+  const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), sample, "--print", "--view=tree"], { encoding: "utf8" });
+  assert.match(out, /Project/);
+  assert.match(out, /Piston/);
+});
+
+test("CLI rejects a missing file with exit 1", () => {
+  assert.throws(() => execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "nope.json", "--print"], { encoding: "utf8" }));
+});

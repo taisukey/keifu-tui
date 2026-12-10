@@ -68,6 +68,8 @@ export interface Frame {
     footer: string;
 }
 export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): Frame;
+/** The full screen with the menu open, as plain text (no escape codes). */
+export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
 export declare function renderFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): string;
 export declare const SPLASH_STEPS = 8;

@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 8.3 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 8.4 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 

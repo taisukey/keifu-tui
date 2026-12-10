@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 8.3 KB です。
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 8.4 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 

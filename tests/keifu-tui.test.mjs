@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, viewOrder, strWidth } from "../dist/keifu-tui.js";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth } from "../dist/keifu-tui.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sample = join(root, "examples/sample-parts.json");
@@ -119,4 +119,13 @@ test("overlay splices the menu over a screen line without eating the rest", () =
 test("--no-splash is parsed", () => {
   assert.equal(parseArgs(["x.json", "--no-splash"]).splash, false);
   assert.equal(parseArgs(["x.json"]).splash, true);
+});
+
+test("menu frame: no row overflows the width and the detail pane stays single", () => {
+  const frame = renderMenuFrame(data, "tree", "proj", 0, 92, 28);
+  const lines = frame.split("\n");
+  assert.ok(lines.every((l) => strWidth(l) <= 92));
+  assert.equal((frame.match(/id: proj/g) ?? []).length, 1);
+  assert.ok(!frame.includes("ssembly") || frame.includes("Engine assembly"));
+  assert.ok(lines.some((l) => l.includes("├") && l.includes("┤")));
 });

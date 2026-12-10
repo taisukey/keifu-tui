@@ -305,6 +305,14 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30) {
     const footer = fit(` ↑↓/jk move · Tab view · 1-4 direct · g/G top/bottom · q quit`, w - visLen(pos) - 1) + " " + pos;
     return { header, top: topBuilt, rows, bottom, footer };
 }
+/** The full screen with the menu open, as plain text (no escape codes). */
+export function renderMenuFrame(data, view, selectedId, cursor, width = 100, height = 30) {
+    const f = buildFrame(data, view, selectedId, width, height);
+    const lines = [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer];
+    const leftW = Math.floor((Math.max(40, width) - 3) * 0.58);
+    const padded = menuLines(cursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
+    return overlayLines(lines, padded, 1, 1).join("\n");
+}
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
 export function renderFrame(data, view, selectedId, width = 100, height = 30) {
     const f = buildFrame(data, view, selectedId, width, height);
@@ -523,16 +531,19 @@ function interactive(initialData, initial, splash = true) {
     const draw = () => {
         const W = out.columns ?? 100;
         const f = buildFrame(data, view, selectedId, W, out.rows ?? 30);
+        // Compose PLAIN lines first, overlay second, colour last: splicing a line
+        // that already carries escape codes miscounts its display width and the
+        // row overflows the terminal (the 0.2.0 menu wrap bug).
         let lines = [f.header, f.top];
-        for (const r of f.rows) {
-            const left = r.selected ? `\x1b[48;5;24m\x1b[97m${r.left}\x1b[0m` : r.left;
-            lines.push(`│${left}│${r.right}│`);
-        }
+        let selRow = -1;
+        f.rows.forEach((r, i) => {
+            if (r.selected)
+                selRow = i + 2;
+            lines.push(`│${r.left}│${r.right}│`);
+        });
         lines.push(f.bottom, f.footer);
         if (mode === "menu") {
-            // Pad the menu rows to the left pane's width so the text underneath
-            // does not poke out mid-word beside the box.
-            const leftW = Math.floor(((out.columns ?? 100) - 3) * 0.58);
+            const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
             const padded = menuLines(menuCursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
             lines = overlayLines(lines, padded, 1, 1);
         }
@@ -544,11 +555,13 @@ function interactive(initialData, initial, splash = true) {
             lines[lines.length - 1] = fit(` ${status}`, W);
         lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
         if (mode === "menu") {
-            const row = 1 + 1 + menuCursor + 0; // header row + top border of menu + items offset
-            void row;
-            const menuRowIdx = 1 + (menuCursor + 1);
+            const menuRowIdx = menuCursor + 2;
             if (lines[menuRowIdx])
                 lines[menuRowIdx] = colorRange(lines[menuRowIdx], 1, MENU_W);
+        }
+        else if (mode === "main" && selRow >= 0) {
+            const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
+            lines[selRow] = colorRange(lines[selRow], 1, leftW);
         }
         out.write("\x1b[H" + lines.join("\n"));
     };

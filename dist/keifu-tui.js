@@ -291,7 +291,7 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30) {
     const detailLines = node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
     const tabs = VIEWS.map((v) => (v === view ? `[${v}]` : ` ${v} `)).join(" ");
     const counts = `${data.nodes.length} nodes / ${data.edges.length} edges`;
-    const header = fit(` keifu-tui  ${tabs}`, w - visLen(counts) - 1) + " " + counts;
+    const header = fit(` ●─◉  ${tabs}`, w - visLen(counts) - 1) + " " + counts;
     const top = `┌ ${fit(view + " ", leftW - 2)}┬ ${fit("detail ", rightW - 2)}┐`.slice(0, w);
     const topBuilt = "┌" + "─".repeat(leftW) + "┬" + "─".repeat(rightW) + "┐";
     void top;
@@ -310,14 +310,46 @@ export function renderFrame(data, view, selectedId, width = 100, height = 30) {
     const f = buildFrame(data, view, selectedId, width, height);
     return [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer].join("\n");
 }
+// ---------- splash (experiment 4: startup logo animation) ----------
+const LOGO = [
+    "┌────────────────────────┐",
+    "│   ●                    │",
+    "│   │                    │",
+    "│   ●────── ◉            │",
+    "│   │                    │",
+    "│   ●                ▮   │",
+    "└────────────────────────┘",
+];
+const SPLASH_TITLE = "k e i f u - t u i";
+export const SPLASH_STEPS = 8;
+/** One splash frame as plain text lines (accent node is ◉; the interactive
+ *  shell colours it). Lines reveal top-down; the title types in at the end. */
+export function splashFrame(step, width = 96, height = 26) {
+    const s = Math.max(0, Math.min(SPLASH_STEPS - 1, step));
+    const reveal = Math.min(LOGO.length, 1 + Math.floor((s / (SPLASH_STEPS - 1)) * LOGO.length));
+    const lines = [...LOGO.slice(0, reveal)];
+    if (s >= SPLASH_STEPS - 2) {
+        const n = s === SPLASH_STEPS - 1 ? SPLASH_TITLE.length : Math.floor(SPLASH_TITLE.length / 2);
+        lines.push("", "  " + SPLASH_TITLE.slice(0, n));
+    }
+    const logoW = Math.max(...LOGO.map((l) => strWidth(l)));
+    const padX = " ".repeat(Math.max(0, Math.floor((width - logoW) / 2)));
+    const padTop = Math.max(0, Math.floor((height - lines.length) / 2));
+    return [
+        ...Array.from({ length: padTop }, () => ""),
+        ...lines.map((l) => padX + l),
+    ];
+}
 export function parseArgs(argv) {
-    const args = { view: "tree", print: false, help: false };
+    const args = { view: "tree", print: false, help: false, splash: true };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "-h" || a === "--help")
             args.help = true;
         else if (a === "--print")
             args.print = true;
+        else if (a === "--no-splash")
+            args.splash = false;
         else if (a === "--view") {
             const v = argv[++i];
             if (!VIEWS.includes(v))
@@ -340,11 +372,13 @@ export function parseArgs(argv) {
 const HELP = `keifu-tui — the terminal layer for keifu
 
 Usage:
-  keifu-tui <data.json> [--view tree|list|timeline|graph] [--print]
+  keifu-tui <data.json> [--view tree|list|timeline|graph] [--print] [--no-splash]
 
 Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
   PgUp / PgDn jump 10          g / G      top / bottom
+  m / click ●─◉  menu          i          import JSON
+  s           replay splash    h          help
   q           quit
 
 Without a TTY (or with --print) it is a plain CLI: one view as text.
@@ -360,19 +394,162 @@ export function loadData(path) {
         throw new Error("data needs `nodes` and `edges` arrays");
     return d;
 }
+export const MENU_ITEMS = [
+    { id: "import", label: "Import JSON…", shortcut: "i" },
+    { id: "sep", label: "", separator: true },
+    { id: "view:tree", label: "Tree view", shortcut: "1" },
+    { id: "view:list", label: "List view", shortcut: "2" },
+    { id: "view:timeline", label: "Timeline view", shortcut: "3" },
+    { id: "view:graph", label: "Graph view", shortcut: "4" },
+    { id: "sep", label: "", separator: true },
+    { id: "splash", label: "Replay splash", shortcut: "s" },
+    { id: "help", label: "Help", shortcut: "h" },
+    { id: "sep", label: "", separator: true },
+    { id: "quit", label: "Quit", shortcut: "q" },
+];
+export const MENU_W = 34;
+export function menuSelectable() {
+    return MENU_ITEMS.map((m, i) => (m.separator ? -1 : i)).filter((i) => i >= 0);
+}
+/** The dropdown box as plain text lines; `cursor` is an index into MENU_ITEMS. */
+export function menuLines(cursor) {
+    const inner = MENU_W - 2;
+    const lines = ["┌" + "─".repeat(inner) + "┐"];
+    for (let i = 0; i < MENU_ITEMS.length; i++) {
+        const m = MENU_ITEMS[i];
+        if (m.separator) {
+            lines.push("├" + "─".repeat(inner) + "┤");
+            continue;
+        }
+        const mark = i === cursor ? "▸ " : "  ";
+        const sc = m.shortcut ? `[${m.shortcut}]` : "";
+        const body = fit(` ${mark}${m.label}`, inner - strWidth(sc) - 1) + sc + " ";
+        lines.push("│" + body + "│");
+    }
+    lines.push("└" + "─".repeat(inner) + "┘");
+    return lines;
+}
+/** Item index for a 0-based line inside the menu box, or -1. */
+export function menuItemAtLine(line) {
+    const idx = line - 1;
+    if (idx < 0 || idx >= MENU_ITEMS.length)
+        return -1;
+    return MENU_ITEMS[idx].separator ? -1 : idx;
+}
+export const HELP_LINES = [
+    "┌ Help ──────────────────────────────┐",
+    "│  up/down, j k    move selection    │",
+    "│  Tab, 1-4        switch view       │",
+    "│  PgUp / PgDn     jump 10           │",
+    "│  g / G           top / bottom      │",
+    "│  i               import JSON       │",
+    "│  m, click mark   open the menu     │",
+    "│  s               replay splash     │",
+    "│  wheel           scroll selection  │",
+    "│  q               quit              │",
+    "│  (any key closes this help)        │",
+    "└────────────────────────────────────┘",
+];
+/** Splice `patch` into `line` at display column `start` (width-aware). */
+export function spliceCols(line, start, patch) {
+    let col = 0;
+    let head = "";
+    const chars = [...line];
+    let i = 0;
+    while (i < chars.length && col < start) {
+        const cw = charWidth(chars[i].codePointAt(0));
+        if (col + cw > start)
+            break;
+        head += chars[i];
+        col += cw;
+        i++;
+    }
+    head += " ".repeat(start - col);
+    const patchW = strWidth(patch);
+    let tail2 = "";
+    let cur = 0;
+    for (const ch of chars) {
+        const cw = charWidth(ch.codePointAt(0));
+        if (cur >= start + patchW)
+            tail2 += ch;
+        cur += cw;
+    }
+    const totalW = Math.max(strWidth(line), start + patchW);
+    const result = head + patch + tail2;
+    return result + " ".repeat(Math.max(0, totalW - strWidth(result)));
+}
+export function overlayLines(screen, overlay, top, left) {
+    const out = [...screen];
+    overlay.forEach((line, i) => {
+        const t = top + i;
+        if (t < 0 || t >= out.length)
+            return;
+        out[t] = spliceCols(out[t], left, line).replace(/\s+$/, "");
+    });
+    return out;
+}
 // ---------- interactive ----------
-function interactive(data, initial) {
+function interactive(initialData, initial, splash = true) {
+    let data = initialData;
     let view = initial;
     let selectedId = viewOrder(data, view)[0];
+    let mode = "main";
+    let menuCursor = 0; // index into MENU_ITEMS
+    let promptText = "";
+    let status = "";
     const out = process.stdout;
+    const colorRange = (line, start, w) => {
+        let col = 0;
+        let res = "";
+        let open = false;
+        for (const ch of line) {
+            const cw = charWidth(ch.codePointAt(0));
+            const inR = col >= start && col < start + w;
+            if (inR && !open) {
+                res += "\x1b[48;5;24m\x1b[97m";
+                open = true;
+            }
+            if (!inR && open) {
+                res += "\x1b[0m";
+                open = false;
+            }
+            res += ch;
+            col += cw;
+        }
+        if (open)
+            res += "\x1b[0m";
+        return res;
+    };
     const draw = () => {
-        const f = buildFrame(data, view, selectedId, out.columns ?? 100, out.rows ?? 30);
-        const lines = [f.header, f.top];
+        const W = out.columns ?? 100;
+        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30);
+        let lines = [f.header, f.top];
         for (const r of f.rows) {
             const left = r.selected ? `\x1b[48;5;24m\x1b[97m${r.left}\x1b[0m` : r.left;
             lines.push(`│${left}│${r.right}│`);
         }
         lines.push(f.bottom, f.footer);
+        if (mode === "menu") {
+            // Pad the menu rows to the left pane's width so the text underneath
+            // does not poke out mid-word beside the box.
+            const leftW = Math.floor(((out.columns ?? 100) - 3) * 0.58);
+            const padded = menuLines(menuCursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
+            lines = overlayLines(lines, padded, 1, 1);
+        }
+        if (mode === "help")
+            lines = overlayLines(lines, HELP_LINES, 2, 4);
+        if (mode === "prompt")
+            lines[lines.length - 1] = fit(` import JSON path: ${promptText}▮`, W);
+        else if (status)
+            lines[lines.length - 1] = fit(` ${status}`, W);
+        lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
+        if (mode === "menu") {
+            const row = 1 + 1 + menuCursor + 0; // header row + top border of menu + items offset
+            void row;
+            const menuRowIdx = 1 + (menuCursor + 1);
+            if (lines[menuRowIdx])
+                lines[menuRowIdx] = colorRange(lines[menuRowIdx], 1, MENU_W);
+        }
         out.write("\x1b[H" + lines.join("\n"));
     };
     const move = (d) => {
@@ -386,16 +563,230 @@ function interactive(data, initial) {
         if (!selectedId || !order.includes(selectedId))
             selectedId = order[0];
     };
-    const quit = () => { out.write("\x1b[?1049l\x1b[?25h"); process.exit(0); };
-    out.write("\x1b[?1049h\x1b[?25l");
+    const quit = () => {
+        out.write("\x1b[?1006l\x1b[?1000l\x1b[?1049l\x1b[?25h");
+        process.exit(0);
+    };
+    // Splash (experiment 4), replayable from the menu.
+    let splashing = false;
+    let splashTimer;
+    const endSplash = () => {
+        if (!splashing)
+            return;
+        splashing = false;
+        if (splashTimer)
+            clearInterval(splashTimer);
+        draw();
+    };
+    const startSplash = () => {
+        splashing = true;
+        let step = 0;
+        const drawSplash = () => {
+            const ls = splashFrame(step, out.columns ?? 100, out.rows ?? 30)
+                .map((l) => l.replace("◉", "\x1b[93m●\x1b[0m"));
+            out.write("\x1b[H" + ls.join("\n"));
+        };
+        drawSplash();
+        if (splashTimer)
+            clearInterval(splashTimer);
+        splashTimer = setInterval(() => {
+            step++;
+            if (step >= SPLASH_STEPS) {
+                endSplash();
+                return;
+            }
+            drawSplash();
+        }, 90);
+    };
+    const openMenu = () => { mode = "menu"; const sel = menuSelectable(); if (!sel.includes(menuCursor))
+        menuCursor = sel[0]; };
+    const moveMenu = (d) => {
+        const sel = menuSelectable();
+        const i = sel.indexOf(menuCursor);
+        menuCursor = sel[(i + d + sel.length) % sel.length];
+    };
+    const activate = (idx) => {
+        const item = MENU_ITEMS[idx];
+        if (!item || item.separator)
+            return;
+        if (item.id === "quit")
+            return quit();
+        if (item.id === "import") {
+            mode = "prompt";
+            promptText = "";
+            return;
+        }
+        if (item.id === "help") {
+            mode = "help";
+            return;
+        }
+        if (item.id === "splash") {
+            mode = "main";
+            startSplash();
+            return;
+        }
+        if (item.id.startsWith("view:")) {
+            setView(item.id.slice(5));
+            mode = "main";
+            return;
+        }
+    };
+    out.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
     process.stdin.setRawMode?.(true);
     process.stdin.resume();
     process.stdin.setEncoding("utf8");
-    process.stdout.on("resize", draw);
-    draw();
-    process.stdin.on("data", (key) => {
+    process.stdout.on("resize", () => { if (!splashing)
+        draw(); });
+    if (splash)
+        startSplash();
+    else
+        draw();
+    process.stdin.on("data", (chunk) => {
+        // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
+        const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
+        if (mouse) {
+            if (splashing) {
+                endSplash();
+                return;
+            }
+            const btn = Number(mouse[1]);
+            const x = Number(mouse[2]);
+            const y = Number(mouse[3]);
+            if (btn === 64) {
+                if (mode === "main") {
+                    move(1);
+                    draw();
+                }
+                return;
+            }
+            if (btn === 65) {
+                if (mode === "main") {
+                    move(-1);
+                    draw();
+                }
+                return;
+            }
+            if (btn !== 0)
+                return;
+            if (mode === "help") {
+                mode = "main";
+                draw();
+                return;
+            }
+            if (mode === "menu") {
+                const lineIdx = y - 1 - 1; // screen row (1-based y) -> menu box line (box top at screen row 2)
+                const itemIdx = menuItemAtLine(lineIdx);
+                if (x >= 2 && x <= 1 + MENU_W && itemIdx >= 0) {
+                    menuCursor = itemIdx;
+                    activate(itemIdx);
+                    if (!splashing)
+                        draw();
+                }
+                else {
+                    mode = "main";
+                    draw();
+                }
+                return;
+            }
+            if (mode === "main" && y === 1 && x <= 7) {
+                openMenu();
+                draw();
+            }
+            return;
+        }
+        if (splashing) {
+            endSplash();
+            return;
+        }
+        status = "";
+        const key = chunk;
+        if (mode === "prompt") {
+            if (key === "\r" || key === "\n") {
+                const path = promptText.trim();
+                mode = "main";
+                if (path) {
+                    try {
+                        data = loadData(path);
+                        selectedId = viewOrder(data, view)[0];
+                        status = `loaded: ${path} (${data.nodes.length} nodes)`;
+                    }
+                    catch (e) {
+                        status = `cannot load ${path}: ${e.message}`;
+                    }
+                }
+                draw();
+                return;
+            }
+            if (key === "\x1b" || key === "\x03") {
+                mode = "main";
+                draw();
+                return;
+            }
+            if (key === "\x7f" || key === "\x08") {
+                promptText = promptText.slice(0, -1);
+                draw();
+                return;
+            }
+            if (!key.startsWith("\x1b") && key >= " ") {
+                promptText += key;
+                draw();
+            }
+            return;
+        }
+        if (mode === "help") {
+            mode = "main";
+            draw();
+            return;
+        }
+        if (mode === "menu") {
+            if (key === "\x1b" || key === "m") {
+                mode = "main";
+                draw();
+                return;
+            }
+            if (key === "\x1b[B" || key === "j") {
+                moveMenu(1);
+                draw();
+                return;
+            }
+            if (key === "\x1b[A" || key === "k") {
+                moveMenu(-1);
+                draw();
+                return;
+            }
+            if (key === "\r" || key === "\n") {
+                activate(menuCursor);
+                if (!splashing)
+                    draw();
+                return;
+            }
+            const hit = MENU_ITEMS.findIndex((m) => !m.separator && m.shortcut === key);
+            if (hit >= 0) {
+                menuCursor = hit;
+                activate(hit);
+                if (!splashing)
+                    draw();
+                return;
+            }
+            return;
+        }
+        // main mode
         if (key === "q" || key === "\x03")
             return quit();
+        else if (key === "m") {
+            openMenu();
+        }
+        else if (key === "i") {
+            mode = "prompt";
+            promptText = "";
+        }
+        else if (key === "h") {
+            mode = "help";
+        }
+        else if (key === "s") {
+            startSplash();
+            return;
+        }
         else if (key === "\t")
             setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
         else if (["1", "2", "3", "4"].includes(key))
@@ -443,7 +834,7 @@ function main(argv) {
         return 1;
     }
     if (!args.print && process.stdout.isTTY) {
-        interactive(data, args.view);
+        interactive(data, args.view, args.splash);
         return 0;
     }
     console.log(render(data, args.view));

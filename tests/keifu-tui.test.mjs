@@ -78,3 +78,45 @@ test("CLI --print renders in a pipe", () => {
 test("CLI rejects a missing file with exit 1", () => {
   assert.throws(() => execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "nope.json", "--print"], { encoding: "utf8" }));
 });
+
+import { splashFrame, SPLASH_STEPS, MENU_ITEMS, menuLines, menuItemAtLine, menuSelectable, overlayLines } from "../dist/keifu-tui.js";
+
+test("splash reveals the logo top-down and finishes with the title", () => {
+  const first = splashFrame(0).join("\n");
+  const last = splashFrame(SPLASH_STEPS - 1).join("\n");
+  assert.match(first, /┌/);
+  assert.ok(!first.includes("└"));
+  assert.match(last, /└/);
+  assert.match(last, /k e i f u - t u i/);
+  assert.match(last, /◉/);
+});
+
+test("frame header carries the persistent mini mark at the top-left", () => {
+  const frame = renderFrame(data, "tree", "proj", 80, 24);
+  assert.ok(frame.split("\n")[0].startsWith(" ●─◉"));
+});
+
+test("menu lists import, the four views, splash, help and quit with shortcuts", () => {
+  const box = menuLines(0).join("\n");
+  assert.match(box, /Import JSON…\s*\[i\]/);
+  assert.match(box, /Graph view\s*\[4\]/);
+  assert.match(box, /Quit\s*\[q\]/);
+  assert.ok(!box.includes("Icicle"));
+  assert.equal(menuLines(0).length, MENU_ITEMS.length + 2);
+  assert.equal(menuItemAtLine(1), 0);
+  assert.equal(menuItemAtLine(0), -1);
+  assert.ok(menuSelectable().length >= 7);
+});
+
+test("overlay splices the menu over a screen line without eating the rest", () => {
+  const screen = ["header", "│ body body body body │", "footer"];
+  const out = overlayLines(screen, ["┌──┐", "│▸ │", "└──┘"], 1, 1);
+  assert.match(out[1], /┌──┐/);
+  assert.match(out[1], /body/);
+  assert.equal(out[0], "header");
+});
+
+test("--no-splash is parsed", () => {
+  assert.equal(parseArgs(["x.json", "--no-splash"]).splash, false);
+  assert.equal(parseArgs(["x.json"]).splash, true);
+});

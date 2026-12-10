@@ -44,3 +44,10 @@ notes (Oct–Nov 2026 crawls); our own `npm pack` / gzip measurements.
 2. Mouse, search input, or in-TUI editing becomes a requirement.
 3. Animation or streaming output becomes a requirement.
 4. OpenTUI reaches 1.0 and Node LTS ships FFI without a flag.
+
+## 追記（2026-12-10）：実験場からの卒業
+
+引き金③（アニメーションが欲しくなった）が実際に引かれた（Pi のロゴアニメへの taisukey の反応）。順番どおり、まず private の実験場 tui-experimental で実験4（起動スプラッシュ＋左上ミニマーク）・実験5（ミニマークの Finder 風メニュー、マウス、import、help）として試作し、実機（M1／herdr／iPhone Rex）で確かめてから、本線 0.2.0 へ依存ゼロのまま移植した。卒業の判断は taisukey（2026-12-10）。
+
+- 対価：gzip 5.4 KB → 8.3 KB（+2.9 KB）。単一ファイル・依存ゼロは不変
+- 実験場に残した物：icicle ビュー（実験1）とテーマ差し替え（実験3、未着手）

@@ -70,12 +70,34 @@ export interface Frame {
 export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): Frame;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
 export declare function renderFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): string;
+export declare const SPLASH_STEPS = 8;
+/** One splash frame as plain text lines (accent node is ◉; the interactive
+ *  shell colours it). Lines reveal top-down; the title types in at the end. */
+export declare function splashFrame(step: number, width?: number, height?: number): string[];
 interface Args {
     file?: string;
     view: View;
     print: boolean;
     help: boolean;
+    splash: boolean;
 }
 export declare function parseArgs(argv: string[]): Args;
 export declare function loadData(path: string): KeifuData;
+export interface MenuItem {
+    id: string;
+    label: string;
+    shortcut?: string;
+    separator?: boolean;
+}
+export declare const MENU_ITEMS: MenuItem[];
+export declare const MENU_W = 34;
+export declare function menuSelectable(): number[];
+/** The dropdown box as plain text lines; `cursor` is an index into MENU_ITEMS. */
+export declare function menuLines(cursor: number): string[];
+/** Item index for a 0-based line inside the menu box, or -1. */
+export declare function menuItemAtLine(line: number): number;
+export declare const HELP_LINES: string[];
+/** Splice `patch` into `line` at display column `start` (width-aware). */
+export declare function spliceCols(line: string, start: number, patch: string): string;
+export declare function overlayLines(screen: string[], overlay: string[], top: number, left: number): string[];
 export {};

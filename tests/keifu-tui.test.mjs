@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth } from "../dist/keifu-tui.js";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth, ancestors, descendants, findPath, searchNodes, roots, leaves, stats, runQuery } from "../dist/keifu-tui.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sample = join(root, "examples/sample-parts.json");
@@ -128,4 +128,62 @@ test("menu frame: no row overflows the width and the detail pane stays single", 
   assert.equal((frame.match(/id: proj/g) ?? []).length, 1);
   assert.ok(!frame.includes("ssembly") || frame.includes("Engine assembly"));
   assert.ok(lines.some((l) => l.includes("├") && l.includes("┤")));
+});
+
+test("query: ancestors walks up the DAG with depth and evidence", () => {
+  const hits = ancestors(data, "clip");
+  assert.deepEqual(hits.map((h) => [h.id, h.depth]), [["crk", 1], ["pst", 1], ["eng", 2], ["proj", 3]]);
+  assert.equal(hits.find((h) => h.id === "eng").via.length, 2);
+  assert.equal(descendants(data, "eng").length, 6);
+});
+
+test("query: path is the shortest one, alternatives counted not listed", () => {
+  const r = findPath(data, "proj", "clip");
+  assert.equal(r.path.length, 4);
+  assert.equal(r.alternatives, 1);
+  assert.deepEqual(findPath(data, "clip", "proj").path[0], "proj");
+  assert.deepEqual(findPath(data, "gsk", "blt").path, []);
+});
+
+test("query: search, roots, leaves, stats", () => {
+  assert.deepEqual(searchNodes(data, "pist").map((n) => n.id), ["pst"]);
+  assert.deepEqual(searchNodes(data, "ENG").map((n) => n.id), ["eng"]);
+  assert.deepEqual(roots(data).map((n) => n.id), ["proj"]);
+  assert.deepEqual(leaves(data).map((n) => n.id), ["clip", "gsk", "blt"]);
+  assert.deepEqual(stats(data), { nodes: 8, edges: 8, roots: 1, leaves: 3, maxDepth: 3, multiParent: 1 });
+});
+
+test("query: unknown id fails with a close suggestion", () => {
+  assert.throws(() => ancestors(data, "pistn"), /no node "pistn"\. Close: pst/);
+});
+
+test("query: human output folds long lists and never exceeds the width", () => {
+  const nodes = [{ id: "n0", label: "root with a very long label that keeps going and going" }];
+  const edges = [];
+  for (let i = 1; i <= 40; i++) {
+    nodes.push({ id: `n${i}`, label: `node ${i} with an equally long label attached to it` });
+    edges.push({ from: `n${i - 1}`, to: `n${i}` });
+  }
+  const out = runQuery({ nodes, edges }, "descendants", ["n0"], false, 40);
+  assert.ok(out.split("\n").every((l) => strWidth(l) <= 40));
+  assert.ok(out.includes("and 10 more"));
+  const parsed = JSON.parse(runQuery({ nodes, edges }, "descendants", ["n0"], true, 40));
+  assert.equal(parsed.count, 40);
+});
+
+test("query: parseArgs takes the verb, its arguments, and --json", () => {
+  const a = parseArgs(["data.json", "--query", "path", "proj", "clip", "--json"]);
+  assert.deepEqual(a.query, { verb: "path", args: ["proj", "clip"] });
+  assert.equal(a.json, true);
+  assert.throws(() => parseArgs(["data.json", "--query", "bogus"]), /unknown query verb/);
+  assert.throws(() => parseArgs(["data.json", "--query", "path", "proj"]), /needs 2 argument/);
+});
+
+test("query: CLI answers --query stats --json and exits 1 on an unknown id", () => {
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--query", "stats", "--json"], { encoding: "utf8" });
+  assert.equal(JSON.parse(out).nodes, 8);
+  assert.throws(
+    () => execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--query", "ancestors", "nope"], { encoding: "utf8" }),
+    (e) => e.status === 1,
+  );
 });

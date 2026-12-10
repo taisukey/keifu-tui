@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 8.4 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 11.2 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -53,7 +53,16 @@ keifu-tui data.json                       # the TUI: paned screen, tree view fir
 keifu-tui data.json --view timeline       # start from another view
 keifu-tui data.json --print               # plain output, for pipes and agents
 keifu-tui data.json --print --view graph
+keifu-tui data.json --query ancestors clip          # ask the lineage a question
+keifu-tui data.json --query path proj clip --json   # same, machine-readable
 ```
+
+`--query` is the agent tool surface: read-only questions over the grammar,
+named as a person would ask them. Eight verbs — `ancestors <id>`,
+`descendants <id>`, `path <id> <id>`, `node <id>`, `search <term>`,
+`roots`, `leaves`, `stats`. Answers carry their evidence (depth and the
+edges walked); `--json` also shapes `--print` output. The state is the
+JSON file itself, so agents ask the lineage instead of driving the screen.
 
 The data file is the keifu grammar — the same JSON that `@taisukey/keifu` renders in a browser:
 

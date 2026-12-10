@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 8.4 KB です。
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 11.2 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
@@ -53,7 +53,16 @@ keifu-tui data.json                       # TUI が開きます。最初はツ�
 keifu-tui data.json --view timeline       # 別のビューから始める
 keifu-tui data.json --print               # パイプやエージェント向けの素の出力
 keifu-tui data.json --print --view graph
+keifu-tui data.json --query ancestors clip          # 系譜へ一発質問
+keifu-tui data.json --query path proj clip --json   # 同じ質問、機械可読で
 ```
+
+`--query` はエージェント向けの道具面です。文法への読み取り専用の質問で、
+動詞は人が聞く形の8つ——`ancestors <id>`（何に依存するか）／
+`descendants <id>`（何がぶら下がるか）／`path <id> <id>`（どう繋がるか）／
+`node <id>`（素性）／`search <語>`（探す）／`roots`／`leaves`／`stats`。
+答えには根拠（深さと辿った辺）が付き、`--json` は `--print` の出力にも効きます。
+状態は JSON ファイルそのものなので、エージェントは画面を運転せず系譜に質問します。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 

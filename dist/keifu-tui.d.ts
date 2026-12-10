@@ -76,12 +76,57 @@ export declare const SPLASH_STEPS = 8;
 /** One splash frame as plain text lines (accent node is ◉; the interactive
  *  shell colours it). Lines reveal top-down; the title types in at the end. */
 export declare function splashFrame(step: number, width?: number, height?: number): string[];
+export declare const QUERY_VERBS: readonly ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats"];
+export type QueryVerb = (typeof QUERY_VERBS)[number];
+export interface QueryHit {
+    id: string;
+    label: string;
+    depth: number;
+    via: {
+        from: string;
+        to: string;
+    }[];
+}
+export declare function closeIds(data: KeifuData, id: string): string[];
+/** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
+export declare function ancestors(data: KeifuData, id: string): QueryHit[];
+/** Everything that hangs below `id` (edges walked downward). */
+export declare function descendants(data: KeifuData, id: string): QueryHit[];
+export interface PathResult {
+    path: string[];
+    alternatives: number;
+    capped: boolean;
+}
+/** Shortest directed path a→b (or b→a when only that direction connects),
+ *  plus how many other simple paths exist (counted up to a cap, not listed). */
+export declare function findPath(data: KeifuData, a: string, b: string): PathResult;
+export declare function searchNodes(data: KeifuData, term: string): KeifuNode[];
+export declare function roots(data: KeifuData): KeifuNode[];
+export declare function leaves(data: KeifuData): KeifuNode[];
+export interface Stats {
+    nodes: number;
+    edges: number;
+    roots: number;
+    leaves: number;
+    maxDepth: number;
+    multiParent: number;
+}
+export declare function stats(data: KeifuData): Stats;
+/** Run one query verb and format the answer. Throws on an unknown id.
+ *  Human output never exceeds `width` columns and folds long lists;
+ *  JSON output is never truncated. */
+export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number): string;
 interface Args {
     file?: string;
     view: View;
     print: boolean;
     help: boolean;
     splash: boolean;
+    json: boolean;
+    query?: {
+        verb: QueryVerb;
+        args: string[];
+    };
 }
 export declare function parseArgs(argv: string[]): Args;
 export declare function loadData(path: string): KeifuData;

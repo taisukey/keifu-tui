@@ -354,13 +354,254 @@ export function splashFrame(step: number, width = 96, height = 26): string[] {
 
 // ---------- CLI ----------
 
-interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean }
+
+// ---- Query: the agent tool surface (0.3.0) ----
+// Read-only questions over the grammar. The state is the JSON file itself,
+// so agents ask the lineage instead of driving the screen. Eight verbs,
+// named as the questions a person would ask; no query language.
+export const QUERY_VERBS = ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats"] as const;
+export type QueryVerb = (typeof QUERY_VERBS)[number];
+const QUERY_ARITY: Record<QueryVerb, number> = { ancestors: 1, descendants: 1, path: 2, node: 1, search: 1, roots: 0, leaves: 0, stats: 0 };
+
+export interface QueryHit { id: string; label: string; depth: number; via: { from: string; to: string }[] }
+
+export function closeIds(data: KeifuData, id: string): string[] {
+  const t = id.toLowerCase();
+  const prefix = t.slice(0, 3);
+  return data.nodes
+    .filter((n) =>
+      n.id.toLowerCase().includes(t) || t.includes(n.id.toLowerCase()) ||
+      n.label.toLowerCase().includes(t) ||
+      (prefix.length === 3 && (n.id.toLowerCase().startsWith(prefix) || n.label.toLowerCase().startsWith(prefix))))
+    .slice(0, 3)
+    .map((n) => `${n.id} (${n.label})`);
+}
+
+function requireNode(data: KeifuData, id: string): KeifuNode {
+  const n = data.nodes.find((x) => x.id === id);
+  if (!n) {
+    const close = closeIds(data, id);
+    throw new Error(`no node "${id}"${close.length ? `. Close: ${close.join(", ")}` : ""}`);
+  }
+  return n;
+}
+
+function walk(data: KeifuData, id: string, up: boolean): QueryHit[] {
+  requireNode(data, id);
+  const { byId, children, parents } = index(data);
+  const hits = new Map<string, QueryHit>();
+  let frontier = [id];
+  for (let depth = 1; frontier.length; depth++) {
+    const next: string[] = [];
+    for (const cur of frontier) {
+      for (const e of (up ? parents.get(cur) : children.get(cur)) ?? []) {
+        const other = up ? e.from : e.to;
+        if (other === id) continue;
+        const existing = hits.get(other);
+        if (existing) {
+          if (!existing.via.some((v) => v.from === e.from && v.to === e.to)) existing.via.push({ from: e.from, to: e.to });
+          continue;
+        }
+        hits.set(other, { id: other, label: byId.get(other)?.label ?? other, depth, via: [{ from: e.from, to: e.to }] });
+        next.push(other);
+      }
+    }
+    frontier = next;
+  }
+  return [...hits.values()].sort((a, b) => a.depth - b.depth || a.id.localeCompare(b.id));
+}
+
+/** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
+export function ancestors(data: KeifuData, id: string): QueryHit[] { return walk(data, id, true); }
+/** Everything that hangs below `id` (edges walked downward). */
+export function descendants(data: KeifuData, id: string): QueryHit[] { return walk(data, id, false); }
+
+export interface PathResult { path: string[]; alternatives: number; capped: boolean }
+
+/** Shortest directed path a→b (or b→a when only that direction connects),
+ *  plus how many other simple paths exist (counted up to a cap, not listed). */
+export function findPath(data: KeifuData, a: string, b: string): PathResult {
+  requireNode(data, a);
+  requireNode(data, b);
+  const { children } = index(data);
+  const bfs = (from: string, to: string): string[] | undefined => {
+    const prev = new Map<string, string>([[from, ""]]);
+    let frontier = [from];
+    while (frontier.length) {
+      const next: string[] = [];
+      for (const cur of frontier) {
+        for (const e of children.get(cur) ?? []) {
+          if (prev.has(e.to)) continue;
+          prev.set(e.to, cur);
+          if (e.to === to) {
+            const path = [to];
+            let c = to;
+            while (prev.get(c)) { c = prev.get(c)!; path.unshift(c); }
+            return path;
+          }
+          next.push(e.to);
+        }
+      }
+      frontier = next;
+    }
+    return undefined;
+  };
+  const countPaths = (from: string, to: string, cap: number): number => {
+    let count = 0;
+    const seen = new Set<string>([from]);
+    const dfs = (cur: string) => {
+      if (count > cap) return;
+      if (cur === to) { count++; return; }
+      for (const e of children.get(cur) ?? []) {
+        if (seen.has(e.to)) continue;
+        seen.add(e.to);
+        dfs(e.to);
+        seen.delete(e.to);
+      }
+    };
+    dfs(from);
+    return count;
+  };
+  let path = bfs(a, b);
+  let dir: [string, string] = [a, b];
+  if (!path) { path = bfs(b, a); dir = [b, a]; }
+  if (!path) return { path: [], alternatives: 0, capped: false };
+  const total = countPaths(dir[0], dir[1], 99);
+  return { path, alternatives: Math.max(0, Math.min(total, 100) - 1), capped: total > 99 };
+}
+
+export function searchNodes(data: KeifuData, term: string): KeifuNode[] {
+  const t = term.toLowerCase();
+  return data.nodes.filter((n) =>
+    n.id.toLowerCase().includes(t) || n.label.toLowerCase().includes(t) || (n.meta?.code ?? "").toLowerCase().includes(t));
+}
+
+export function roots(data: KeifuData): KeifuNode[] {
+  const { parents } = index(data);
+  return data.nodes.filter((n) => !(parents.get(n.id)?.length));
+}
+
+export function leaves(data: KeifuData): KeifuNode[] {
+  const { children } = index(data);
+  return data.nodes.filter((n) => !(children.get(n.id)?.length));
+}
+
+export interface Stats { nodes: number; edges: number; roots: number; leaves: number; maxDepth: number; multiParent: number }
+
+export function stats(data: KeifuData): Stats {
+  const { parents } = index(data);
+  let maxDepth = 0;
+  for (const n of data.nodes) {
+    for (const h of ancestors(data, n.id)) maxDepth = Math.max(maxDepth, h.depth);
+  }
+  return {
+    nodes: data.nodes.length,
+    edges: data.edges.length,
+    roots: roots(data).length,
+    leaves: leaves(data).length,
+    maxDepth,
+    multiParent: data.nodes.filter((n) => (parents.get(n.id)?.length ?? 0) > 1).length,
+  };
+}
+
+const HUMAN_CAP = 30;
+
+function hitLines(hits: QueryHit[], arrow: string, width: number): string[] {
+  const lines = hits.slice(0, HUMAN_CAP).map((h) => fit(`${"  ".repeat(h.depth)}${arrow} ${h.id} (${h.label})`, width).trimEnd());
+  if (hits.length > HUMAN_CAP) lines.push(`  … and ${hits.length - HUMAN_CAP} more (all with --json)`);
+  return lines;
+}
+
+function nodeLines(nodes: KeifuNode[], width: number): string[] {
+  const lines = nodes.slice(0, HUMAN_CAP).map((n) => fit(`  ${n.id} (${n.label})`, width).trimEnd());
+  if (nodes.length > HUMAN_CAP) lines.push(`  … and ${nodes.length - HUMAN_CAP} more (all with --json)`);
+  return lines;
+}
+
+/** Run one query verb and format the answer. Throws on an unknown id.
+ *  Human output never exceeds `width` columns and folds long lists;
+ *  JSON output is never truncated. */
+export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width = 100): string {
+  const byId = new Map(data.nodes.map((n) => [n.id, n]));
+  const brief = (n: KeifuNode) => ({ id: n.id, label: n.label, ...(n.meta?.code ? { code: n.meta.code } : {}) });
+  switch (verb) {
+    case "ancestors":
+    case "descendants": {
+      const id = args[0]!;
+      const hits = verb === "ancestors" ? ancestors(data, id) : descendants(data, id);
+      if (json) return JSON.stringify({ query: verb, id, count: hits.length, results: hits }, null, 1);
+      const maxDepth = hits.reduce((m, h) => Math.max(m, h.depth), 0);
+      return [
+        fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(),
+        ...hitLines(hits, verb === "ancestors" ? "←" : "→", width),
+        `${hits.length} ${verb}, max depth ${maxDepth}`,
+      ].join("\n");
+    }
+    case "path": {
+      const [a, b] = [args[0]!, args[1]!];
+      const r = findPath(data, a, b);
+      if (json) {
+        return JSON.stringify({
+          query: "path", from: a, to: b, path: r.path,
+          edges: r.path.slice(1).map((to, i) => ({ from: r.path[i], to })),
+          alternatives: r.alternatives, capped: r.capped,
+        }, null, 1);
+      }
+      if (!r.path.length) return `no path between ${a} and ${b}`;
+      const alt = r.alternatives ? `; ${r.alternatives}${r.capped ? "+" : ""} other path${r.alternatives === 1 ? "" : "s"}` : "";
+      return [fit(r.path.join(" → "), width).trimEnd(), `shortest, ${r.path.length - 1} edges${alt}`].join("\n");
+    }
+    case "node": {
+      const node = requireNode(data, args[0]!);
+      const { children, parents } = index(data);
+      if (json) {
+        return JSON.stringify({
+          query: "node", node,
+          parents: (parents.get(node.id) ?? []).map((e) => e.from),
+          children: (children.get(node.id) ?? []).map((e) => e.to),
+        }, null, 1);
+      }
+      return detail(data, node).split("\n").map((l) => fit(l, width).trimEnd()).join("\n");
+    }
+    case "search": {
+      const found = searchNodes(data, args[0]!);
+      if (json) return JSON.stringify({ query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
+      return [...nodeLines(found, width), `${found.length} match${found.length === 1 ? "" : "es"}`].join("\n");
+    }
+    case "roots":
+    case "leaves": {
+      const found = verb === "roots" ? roots(data) : leaves(data);
+      if (json) return JSON.stringify({ query: verb, count: found.length, results: found.map(brief) }, null, 1);
+      return [...nodeLines(found, width), `${found.length} ${verb}`].join("\n");
+    }
+    case "stats": {
+      const st = stats(data);
+      if (json) return JSON.stringify({ query: "stats", ...st }, null, 1);
+      return [
+        `nodes: ${st.nodes}`, `edges: ${st.edges}`, `roots: ${st.roots}`,
+        `leaves: ${st.leaves}`, `max depth: ${st.maxDepth}`, `multi-parent: ${st.multiParent}`,
+      ].join("\n");
+    }
+  }
+}
+
+interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; query?: { verb: QueryVerb; args: string[] } }
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { view: "tree", print: false, help: false, splash: true };
+  const args: Args = { view: "tree", print: false, help: false, splash: true, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-h" || a === "--help") args.help = true;
     else if (a === "--print") args.print = true;
+    else if (a === "--json") args.json = true;
+    else if (a === "--query") {
+      const verb = argv[++i] as QueryVerb;
+      if (!QUERY_VERBS.includes(verb)) throw new Error(`unknown query verb: ${String(verb)} (use ${QUERY_VERBS.join(" | ")})`);
+      const need = QUERY_ARITY[verb];
+      const qargs = argv.slice(i + 1, i + 1 + need);
+      if (qargs.length < need || qargs.some((x) => x.startsWith("--"))) throw new Error(`--query ${verb} needs ${need} argument(s)`);
+      args.query = { verb, args: qargs };
+      i += need;
+    }
     else if (a === "--no-splash") args.splash = false;
     else if (a === "--view") {
       const v = argv[++i] as View;
@@ -380,6 +621,10 @@ const HELP = `keifu-tui — the terminal layer for keifu
 
 Usage:
   keifu-tui <data.json> [--view tree|list|timeline|graph] [--print] [--no-splash]
+  keifu-tui <data.json> --query <verb> [args] [--json]
+    verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
+           search <term> | roots | leaves | stats
+    --json also shapes --print output. Queries are read-only.
 
 Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
@@ -685,7 +930,25 @@ function main(argv: string[]): number {
   if (args.help || !args.file) { console.log(HELP); return args.help ? 0 : 2; }
   let data: KeifuData;
   try { data = loadData(args.file); } catch (e) { console.error(`keifu-tui: cannot read ${args.file}: ${(e as Error).message}`); return 1; }
-  if (!args.print && process.stdout.isTTY) { interactive(data, args.view, args.splash); return 0; }
+  if (args.query) {
+    try {
+      console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100));
+      return 0;
+    } catch (e) {
+      console.error(`keifu-tui: ${(e as Error).message}`);
+      return 1;
+    }
+  }
+  if (!args.print && !args.json && process.stdout.isTTY) { interactive(data, args.view, args.splash); return 0; }
+  if (args.json) {
+    const lines = viewLines(data, args.view);
+    console.log(JSON.stringify({
+      view: args.view,
+      count: lines.length,
+      lines: lines.map((l) => ({ text: l.text, ...(l.nodeId ? { nodeId: l.nodeId } : {}) })),
+    }, null, 1));
+    return 0;
+  }
   console.log(render(data, args.view));
   return 0;
 }

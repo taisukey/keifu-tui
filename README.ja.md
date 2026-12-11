@@ -131,6 +131,16 @@ npm run build
 
 TUI の殻は ANSI の自作で、Ink も OpenTUI も使っていません。比較の数字と、乗り換えを考える引き金は [DECISION-tui-renderer.md](DECISION-tui-renderer.md) に記録してあります。
 
+### 設計仕様（.ael）
+
+`.ael/` には、この repo の機械検証可能な仕様（[AEL](https://github.com/0xff-ai/ael) — Agentic Engineering Language）が入っています。コンポーネントの所有範囲、依存ゼロの決定とその却下案、固定した入口のシグネチャを、ソースへ結び付けたものです。検証は次のコマンドで回せます。
+
+```sh
+npx -y @0xff-ai/ael check --strict --depth
+```
+
+正直な限界も書いておきます。依存ゼロの境界は、名指しの禁止と記録された決定の機械化であり、一括の門番ではありません。未宣言の新しい import は AEL 0.1.0 では捕まりません。
+
 ## 一家
 
 文法は1つ、役割ごとに描く口を分けます。

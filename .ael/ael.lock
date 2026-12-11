@@ -1,0 +1,39 @@
+{
+  "entities": {
+    "invariant.pure_renderers": {
+      "verifier_files": {
+        "tests/keifu-tui.test.mjs": {
+          "content_hash": "3f044fde196534e7bd16568696570fae7676545d1dd8d1bd3e442016f9001d20"
+        }
+      }
+    },
+    "component.keifu_tui": {
+      "signatures": {
+        "src::keifu-tui::main": {
+          "file": "src/keifu-tui.ts",
+          "signature_hash": "9296d806407ce45b51c78da88b4182e52ac3e914cf5e6247f8b28235b1708d9b"
+        },
+        "src::keifu-tui::render": {
+          "file": "src/keifu-tui.ts",
+          "signature_hash": "e4618d460820bbb844dce11d9c669dc5558b5746192dbcfb8a00bca989bb54b6"
+        }
+      }
+    },
+    "operation.keifu_tui::main": {
+      "signatures": {
+        "src::keifu-tui::main": {
+          "file": "src/keifu-tui.ts",
+          "signature_hash": "9296d806407ce45b51c78da88b4182e52ac3e914cf5e6247f8b28235b1708d9b"
+        }
+      }
+    },
+    "operation.keifu_tui::render": {
+      "signatures": {
+        "src::keifu-tui::render": {
+          "file": "src/keifu-tui.ts",
+          "signature_hash": "e4618d460820bbb844dce11d9c669dc5558b5746192dbcfb8a00bca989bb54b6"
+        }
+      }
+    }
+  }
+}

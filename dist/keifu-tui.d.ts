@@ -171,6 +171,7 @@ interface Args {
     diff?: [string, string];
 }
 export declare function parseArgs(argv: string[]): Args;
+export declare function stripControls(value: unknown): unknown;
 export declare function loadData(path: string): KeifuData;
 export interface MenuItem {
     id: string;

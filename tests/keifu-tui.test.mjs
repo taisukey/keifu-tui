@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth, ancestors, descendants, findPath, searchNodes, roots, leaves, stats, runQuery, validate, formatProblems, diffData, runDiff } from "../dist/keifu-tui.js";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth, ancestors, descendants, findPath, searchNodes, roots, leaves, stats, runQuery, validate, formatProblems, diffData, runDiff, stripControls, loadData } from "../dist/keifu-tui.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sample = join(root, "examples/sample-parts.json");
@@ -279,4 +279,19 @@ test("diff: added, removed and changed nodes and edges", () => {
 
 test("diff: identical files say no differences", () => {
   assert.equal(runDiff(data, data, false), "no differences");
+});
+
+test("stripControls removes escape sequences from data strings", () => {
+  const out = stripControls({ label: "a\x1b]52;c;evil\x07b", nested: ["x\x1b[31my"] });
+  assert.equal(out.label, "a]52;c;evilb");
+  assert.equal(out.nested[0], "x[31my");
+});
+
+test("loadData rejects malformed node and edge entries by index", () => {
+  const tmp = join(dirname(fileURLToPath(import.meta.url)), "tmp-bad.json");
+  writeFileSync(tmp, JSON.stringify({ nodes: [null], edges: [] }));
+  assert.throws(() => loadData(tmp), /nodes\[0\]/);
+  writeFileSync(tmp, JSON.stringify({ nodes: [{ id: "a", label: "A" }], edges: [{ from: "a" }] }));
+  assert.throws(() => loadData(tmp), /edges\[0\]/);
+  unlinkSync(tmp);
 });

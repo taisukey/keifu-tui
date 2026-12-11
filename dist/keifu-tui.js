@@ -12,7 +12,8 @@
  * Zero runtime dependencies. Interactive when stdout is a TTY,
  * plain print otherwise (pipe- and agent-friendly).
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, openSync } from "node:fs";
+import { ReadStream } from "node:tty";
 export const VIEWS = ["tree", "list", "timeline", "graph"];
 // ---------- data helpers ----------
 export function index(data) {
@@ -795,13 +796,36 @@ Without a TTY (or with --print) it is a plain CLI: one view as text.
 
 Data: the keifu grammar — { nodes, edges, events?, dates? }.
 Same file as @taisukey/keifu. Zero runtime dependencies.`;
+// Data is untrusted text: strip control characters so a label cannot
+// smuggle escape sequences (e.g. OSC 52 clipboard writes) to the terminal.
+export function stripControls(value) {
+    if (typeof value === "string")
+        return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+    if (Array.isArray(value))
+        return value.map(stripControls);
+    if (typeof value === "object" && value !== null) {
+        const out = {};
+        for (const [k, v] of Object.entries(value))
+            out[stripControls(k)] = stripControls(v);
+        return out;
+    }
+    return value;
+}
 export function loadData(path) {
-    const raw = JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8"));
+    const raw = stripControls(JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8")));
     if (typeof raw !== "object" || raw === null)
         throw new Error("data must be a JSON object");
     const d = raw;
     if (!Array.isArray(d.nodes) || !Array.isArray(d.edges))
         throw new Error("data needs `nodes` and `edges` arrays");
+    d.nodes.forEach((n, i) => {
+        if (typeof n !== "object" || n === null || typeof n.id !== "string" || typeof n.label !== "string")
+            throw new Error(`nodes[${i}] needs string \`id\` and \`label\``);
+    });
+    d.edges.forEach((e, i) => {
+        if (typeof e !== "object" || e === null || typeof e.from !== "string" || typeof e.to !== "string")
+            throw new Error(`edges[${i}] needs string \`from\` and \`to\``);
+    });
     return d;
 }
 export const MENU_ITEMS = [
@@ -979,10 +1003,17 @@ function interactive(initialData, initial, splash = true, color = true) {
         if (!selectedId || !order.includes(selectedId))
             selectedId = order[0];
     };
-    const quit = () => {
+    let restored = false;
+    const restore = () => {
+        if (restored)
+            return;
+        restored = true;
         out.write("\x1b[?1006l\x1b[?1000l\x1b[?1049l\x1b[?25h");
-        process.exit(0);
     };
+    process.on("exit", restore);
+    for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"])
+        process.on(sig, () => { restore(); process.exit(0); });
+    const quit = () => { restore(); process.exit(0); };
     // Splash (experiment 4), replayable from the menu.
     let splashing = false;
     let splashTimer;
@@ -1047,17 +1078,28 @@ function interactive(initialData, initial, splash = true, color = true) {
             return;
         }
     };
+    // Keys come from the terminal even when data arrived via a pipe.
+    let input = process.stdin;
+    if (!process.stdin.isTTY) {
+        try {
+            input = new ReadStream(openSync("/dev/tty", "r"));
+        }
+        catch {
+            console.log(render(data, view));
+            return;
+        }
+    }
     out.write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h");
-    process.stdin.setRawMode?.(true);
-    process.stdin.resume();
-    process.stdin.setEncoding("utf8");
+    input.setRawMode?.(true);
+    input.resume();
+    input.setEncoding("utf8");
     process.stdout.on("resize", () => { if (!splashing)
         draw(); });
     if (splash)
         startSplash();
     else
         draw();
-    process.stdin.on("data", (chunk) => {
+    input.on("data", (chunk) => {
         // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
         const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
         if (mouse) {
@@ -1070,14 +1112,14 @@ function interactive(initialData, initial, splash = true, color = true) {
             const y = Number(mouse[3]);
             if (btn === 64) {
                 if (mode === "main") {
-                    move(1);
+                    move(-1);
                     draw();
                 }
                 return;
             }
             if (btn === 65) {
                 if (mode === "main") {
-                    move(-1);
+                    move(1);
                     draw();
                 }
                 return;
@@ -1122,9 +1164,16 @@ function interactive(initialData, initial, splash = true, color = true) {
                 mode = "main";
                 if (path) {
                     try {
-                        data = loadData(path);
-                        selectedId = viewOrder(data, view)[0];
-                        status = `loaded: ${path} (${data.nodes.length} nodes)`;
+                        const next = loadData(path);
+                        const problems = validate(next);
+                        if (problems.length) {
+                            status = `not loaded: ${path} has ${problems.length} problem(s) — ${formatProblems(problems, path).split("\n")[1]?.trim() ?? ""}`;
+                        }
+                        else {
+                            data = next;
+                            selectedId = viewOrder(data, view)[0];
+                            status = `loaded: ${path} (${data.nodes.length} nodes)`;
+                        }
                     }
                     catch (e) {
                         status = `cannot load ${path}: ${e.message}`;

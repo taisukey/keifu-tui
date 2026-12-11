@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 11.2 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 13.5 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -55,6 +55,8 @@ keifu-tui data.json --print               # plain output, for pipes and agents
 keifu-tui data.json --print --view graph
 keifu-tui data.json --query ancestors clip          # ask the lineage a question
 keifu-tui data.json --query path proj clip --json   # same, machine-readable
+keifu-tui --diff a.json b.json            # what changed between two files
+cat data.json | keifu-tui - --print       # - reads stdin
 ```
 
 `--query` is the agent tool surface: read-only questions over the grammar,
@@ -63,6 +65,14 @@ named as a person would ask them. Eight verbs — `ancestors <id>`,
 `roots`, `leaves`, `stats`. Answers carry their evidence (depth and the
 edges walked); `--json` also shapes `--print` output. The state is the
 JSON file itself, so agents ask the lineage instead of driving the screen.
+
+`--diff` compares two files and shows added, removed and changed nodes
+and edges (`--json` for the machine-readable form). Malformed data —
+duplicate ids, dangling edges, cycles — is reported by name and nothing
+is drawn; the tool never repairs your data for you. `NO_COLOR` turns
+colour off, `TERM=dumb` falls back to plain text. Exit codes: 0 ok,
+1 data or query error, 2 usage error (`--diff` exits 0 when the
+comparison ran, differences or not).
 
 The data file is the keifu grammar — the same JSON that `@taisukey/keifu` renders in a browser:
 

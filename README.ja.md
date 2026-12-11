@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 11.2 KB です。
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 13.5 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
@@ -55,6 +55,8 @@ keifu-tui data.json --print               # パイプやエージェント向け
 keifu-tui data.json --print --view graph
 keifu-tui data.json --query ancestors clip          # 系譜へ一発質問
 keifu-tui data.json --query path proj clip --json   # 同じ質問、機械可読で
+keifu-tui --diff a.json b.json            # 2つのファイルの差分
+cat data.json | keifu-tui - --print       # - は標準入力
 ```
 
 `--query` はエージェント向けの道具面です。文法への読み取り専用の質問で、
@@ -63,6 +65,13 @@ keifu-tui data.json --query path proj clip --json   # 同じ質問、機械可�
 `node <id>`（素性）／`search <語>`（探す）／`roots`／`leaves`／`stats`。
 答えには根拠（深さと辿った辺）が付き、`--json` は `--print` の出力にも効きます。
 状態は JSON ファイルそのものなので、エージェントは画面を運転せず系譜に質問します。
+
+`--diff` は2つのファイルを比べて、追加・削除・変更されたノードと辺を出します
+（`--json` で機械可読）。壊れたデータ（重複 id、宙に浮いた辺、循環）は
+名指しで報告して何も描きません。データの自動修復はしません。
+`NO_COLOR` で色を切り、`TERM=dumb` では素のテキスト出力に退避します。
+終了コードは 0 正常／1 データ・質問のエラー／2 使い方のエラー
+（`--diff` は比較が実行できれば差分の有無によらず 0）。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 

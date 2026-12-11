@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth, ancestors, descendants, findPath, searchNodes, roots, leaves, stats, runQuery } from "../dist/keifu-tui.js";
+import { renderTree, renderList, renderTimeline, renderGraph, parseArgs, renderFrame, renderMenuFrame, viewOrder, strWidth, ancestors, descendants, findPath, searchNodes, roots, leaves, stats, runQuery, validate, formatProblems, diffData, runDiff } from "../dist/keifu-tui.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sample = join(root, "examples/sample-parts.json");
@@ -186,4 +187,96 @@ test("query: CLI answers --query stats --json and exits 1 on an unknown id", () 
     () => execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--query", "ancestors", "nope"], { encoding: "utf8" }),
     (e) => e.status === 1,
   );
+});
+
+// ---------- validation (#1) ----------
+
+test("validate: clean sample has no problems", () => {
+  assert.deepEqual(validate(data), []);
+});
+
+test("validate: duplicate ids, dangling edges and cycles are named", () => {
+  const bad = {
+    nodes: [{ id: "a", label: "A" }, { id: "a", label: "A2" }, { id: "b", label: "B" }],
+    edges: [{ from: "a", to: "b" }, { from: "b", to: "a" }, { from: "a", to: "zz" }],
+  };
+  const problems = validate(bad);
+  assert.deepEqual(problems.map((p) => p.kind), ["duplicate-id", "dangling-edge", "cycle"]);
+  assert.equal(problems[0].count, 2);
+  assert.equal(problems[1].missing, "to");
+  assert.deepEqual(problems[2].path, ["a", "b", "a"]);
+  const text = formatProblems(problems, "bad.json");
+  assert.match(text, /duplicate id: a appears 2 times/);
+  assert.match(text, /dangling edge: a -> zz/);
+  assert.match(text, /cycle: a -> b -> a/);
+});
+
+test("validate: CLI refuses malformed data with exit 1, JSON shape with --json", () => {
+  const badPath = join(root, "tests", "fixtures-bad.json");
+  writeFileSync(badPath, JSON.stringify({
+    nodes: [{ id: "a", label: "A" }, { id: "a", label: "A2" }],
+    edges: [{ from: "a", to: "zz" }],
+  }));
+  try {
+    assert.throws(
+      () => execFileSync("node", [join(root, "dist/keifu-tui.js"), badPath, "--print"], { encoding: "utf8" }),
+      (e) => e.status === 1 && /duplicate id: a/.test(e.stderr),
+    );
+    let out;
+    try {
+      execFileSync("node", [join(root, "dist/keifu-tui.js"), badPath, "--print", "--json"], { encoding: "utf8" });
+      assert.fail("should exit 1");
+    } catch (e) { assert.equal(e.status, 1); out = e.stdout; }
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.problems.length, 2);
+  } finally {
+    unlinkSync(badPath);
+  }
+});
+
+// ---------- terminal citizenship (#2) ----------
+
+test("citizenship: parseArgs takes - as stdin and --diff takes two files", () => {
+  assert.equal(parseArgs(["-", "--print"]).file, "-");
+  assert.deepEqual(parseArgs(["--diff", "a.json", "b.json"]).diff, ["a.json", "b.json"]);
+  assert.throws(() => parseArgs(["--diff", "a.json"]), /--diff needs two files/);
+});
+
+test("citizenship: CLI reads stdin with - and exits 2 on usage errors", () => {
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), "-", "--query", "roots"], {
+    encoding: "utf8", input: readFileSync(sample, "utf8"),
+  });
+  assert.match(out, /proj \(Project\)/);
+  assert.throws(
+    () => execFileSync("node", [join(root, "dist/keifu-tui.js"), "--bogus"], { encoding: "utf8" }),
+    (e) => e.status === 2,
+  );
+});
+
+// ---------- diff (#3) ----------
+
+test("diff: added, removed and changed nodes and edges", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.nodes = b.nodes.filter((n) => n.id !== "blt");
+  b.edges = b.edges.filter((e) => e.to !== "blt");
+  b.nodes.find((n) => n.id === "pst").label = "Piston φ52";
+  b.edges.find((e) => e.from === "pst" && e.to === "clip").qty = 1;
+  b.nodes.push({ id: "ring", label: "Piston ring" });
+  b.edges.push({ from: "pst", to: "ring", qty: 1 });
+  const d = diffData(data, b);
+  assert.deepEqual(d.added.nodes.map((n) => n.id), ["ring"]);
+  assert.deepEqual(d.removed.nodes.map((n) => n.id), ["blt"]);
+  assert.deepEqual(d.changed.nodes, [{ id: "pst", fields: { label: ["Piston", "Piston φ52"] } }]);
+  assert.deepEqual(d.added.edges.map((e) => `${e.from}->${e.to}`), ["pst->ring"]);
+  assert.deepEqual(d.removed.edges.map((e) => `${e.from}->${e.to}`), ["cyl->blt"]);
+  assert.deepEqual(d.changed.edges, [{ from: "pst", to: "clip", fields: { qty: [2, 1] } }]);
+  const text = runDiff(data, b, false, 100);
+  assert.match(text, /\+ ring \(Piston ring\)/);
+  assert.match(text, /6 changes/);
+  assert.equal(JSON.parse(runDiff(data, b, true)).diff.added.nodes.length, 1);
+});
+
+test("diff: identical files say no differences", () => {
+  assert.equal(runDiff(data, data, false), "no differences");
 });

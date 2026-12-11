@@ -579,6 +579,143 @@ export function runQuery(data, verb, args, json, width = 100) {
         }
     }
 }
+export function validate(data) {
+    const problems = [];
+    const counts = new Map();
+    for (const n of data.nodes)
+        counts.set(n.id, (counts.get(n.id) ?? 0) + 1);
+    for (const [id, count] of counts)
+        if (count > 1)
+            problems.push({ kind: "duplicate-id", id, count });
+    const ids = new Set(counts.keys());
+    for (const e of data.edges) {
+        const mf = !ids.has(e.from), mt = !ids.has(e.to);
+        if (mf || mt)
+            problems.push({ kind: "dangling-edge", from: e.from, to: e.to, missing: mf && mt ? "both" : mf ? "from" : "to" });
+    }
+    // Cycles: DFS with colours; report each back-edge cycle once, with its path.
+    const { children } = index(data);
+    const state = new Map(); // 1 = on stack, 2 = done
+    const stack = [];
+    const seenCycle = new Set();
+    const visit = (id) => {
+        state.set(id, 1);
+        stack.push(id);
+        for (const e of children.get(id) ?? []) {
+            if (!ids.has(e.to))
+                continue;
+            const s = state.get(e.to);
+            if (s === 1) {
+                const path = [...stack.slice(stack.indexOf(e.to)), e.to];
+                const key = [...new Set(path)].sort().join("\0");
+                if (!seenCycle.has(key) && problems.filter((p) => p.kind === "cycle").length < 10) {
+                    seenCycle.add(key);
+                    problems.push({ kind: "cycle", path });
+                }
+            }
+            else if (s === undefined)
+                visit(e.to);
+        }
+        stack.pop();
+        state.set(id, 2);
+    };
+    for (const n of data.nodes)
+        if (state.get(n.id) === undefined)
+            visit(n.id);
+    return problems;
+}
+export function formatProblems(problems, source) {
+    const lines = [`keifu-tui: ${source}: ${problems.length} problem${problems.length === 1 ? "" : "s"} in the data:`];
+    for (const p of problems) {
+        if (p.kind === "duplicate-id")
+            lines.push(`  duplicate id: ${p.id} appears ${p.count} times`);
+        else if (p.kind === "dangling-edge")
+            lines.push(`  dangling edge: ${p.from} -> ${p.to} (${p.missing === "both" ? "both ends" : p.missing} not in nodes)`);
+        else
+            lines.push(`  cycle: ${p.path.join(" -> ")}`);
+    }
+    lines.push("Fix the data and run again; keifu-tui does not repair it for you.");
+    return lines.join("\n");
+}
+const NODE_FIELDS = ["label", "kind", "group", "day", "superseded"];
+const EDGE_FIELDS = ["qty", "label", "type", "day"];
+const edgeKey = (e) => `${e.from}\0${e.to}`;
+export function diffData(a, b) {
+    const aNodes = new Map(a.nodes.map((n) => [n.id, n]));
+    const bNodes = new Map(b.nodes.map((n) => [n.id, n]));
+    const aEdges = new Map(a.edges.map((e) => [edgeKey(e), e]));
+    const bEdges = new Map(b.edges.map((e) => [edgeKey(e), e]));
+    const diff = { added: { nodes: [], edges: [] }, removed: { nodes: [], edges: [] }, changed: { nodes: [], edges: [] } };
+    for (const n of b.nodes)
+        if (!aNodes.has(n.id))
+            diff.added.nodes.push(n);
+    for (const n of a.nodes) {
+        const m = bNodes.get(n.id);
+        if (!m) {
+            diff.removed.nodes.push(n);
+            continue;
+        }
+        const fields = {};
+        for (const f of NODE_FIELDS)
+            if (n[f] !== m[f])
+                fields[f] = [n[f] ?? null, m[f] ?? null];
+        if ((n.meta?.code ?? null) !== (m.meta?.code ?? null))
+            fields["meta.code"] = [n.meta?.code ?? null, m.meta?.code ?? null];
+        if (Object.keys(fields).length)
+            diff.changed.nodes.push({ id: n.id, fields });
+    }
+    for (const e of b.edges)
+        if (!aEdges.has(edgeKey(e)))
+            diff.added.edges.push(e);
+    for (const e of a.edges) {
+        const m = bEdges.get(edgeKey(e));
+        if (!m) {
+            diff.removed.edges.push(e);
+            continue;
+        }
+        const fields = {};
+        for (const f of EDGE_FIELDS)
+            if (e[f] !== m[f])
+                fields[f] = [e[f] ?? null, m[f] ?? null];
+        if (Object.keys(fields).length)
+            diff.changed.edges.push({ from: e.from, to: e.to, fields });
+    }
+    return diff;
+}
+export function diffIsEmpty(d) {
+    return !d.added.nodes.length && !d.added.edges.length && !d.removed.nodes.length &&
+        !d.removed.edges.length && !d.changed.nodes.length && !d.changed.edges.length;
+}
+export function runDiff(a, b, json, width = 100) {
+    const d = diffData(a, b);
+    if (json)
+        return JSON.stringify({ diff: d }, null, 1);
+    if (diffIsEmpty(d))
+        return "no differences";
+    const lines = [];
+    const section = (title, items) => {
+        if (!items.length)
+            return;
+        lines.push(`${title} (${items.length}):`);
+        for (const it of items.slice(0, HUMAN_CAP))
+            lines.push(fit(`  ${it}`, width).trimEnd());
+        if (items.length > HUMAN_CAP)
+            lines.push(`  … and ${items.length - HUMAN_CAP} more (all with --json)`);
+    };
+    const nodeItem = (sign) => (n) => `${sign} ${n.id} (${n.label})`;
+    const edgeItem = (sign) => (e) => `${sign} ${e.from} -> ${e.to}${e.qty !== undefined ? ` ×${e.qty}` : ""}`;
+    const fieldText = (fields) => Object.entries(fields).map(([f, [o, n]]) => `${f}: ${JSON.stringify(o)} -> ${JSON.stringify(n)}`).join(", ");
+    section("added nodes", d.added.nodes.map(nodeItem("+")));
+    section("removed nodes", d.removed.nodes.map(nodeItem("-")));
+    section("changed nodes", d.changed.nodes.map((c) => `~ ${c.id} (${fieldText(c.fields)})`));
+    section("added edges", d.added.edges.map(edgeItem("+")));
+    section("removed edges", d.removed.edges.map(edgeItem("-")));
+    section("changed edges", d.changed.edges.map((c) => `~ ${c.from} -> ${c.to} (${fieldText(c.fields)})`));
+    const total = d.added.nodes.length + d.removed.nodes.length + d.changed.nodes.length +
+        d.added.edges.length + d.removed.edges.length + d.changed.edges.length;
+    lines.push(`${total} change${total === 1 ? "" : "s"}`);
+    return lines.join("\n");
+}
 export function parseArgs(argv) {
     const args = { view: "tree", print: false, help: false, splash: true, json: false };
     for (let i = 0; i < argv.length; i++) {
@@ -600,6 +737,13 @@ export function parseArgs(argv) {
             args.query = { verb, args: qargs };
             i += need;
         }
+        else if (a === "--diff") {
+            const [fa, fb] = [argv[i + 1], argv[i + 2]];
+            if (!fa || !fb || fa.startsWith("--") || fb.startsWith("--"))
+                throw new Error("--diff needs two files: --diff <a.json> <b.json>");
+            args.diff = [fa, fb];
+            i += 2;
+        }
         else if (a === "--no-splash")
             args.splash = false;
         else if (a === "--view") {
@@ -614,7 +758,7 @@ export function parseArgs(argv) {
                 throw new Error(`unknown view: ${v} (use ${VIEWS.join(" | ")})`);
             args.view = v;
         }
-        else if (!a.startsWith("-") && !args.file)
+        else if ((a === "-" || !a.startsWith("-")) && !args.file)
             args.file = a;
         else
             throw new Error(`unknown argument: ${a}`);
@@ -629,6 +773,16 @@ Usage:
     verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
            search <term> | roots | leaves | stats
     --json also shapes --print output. Queries are read-only.
+  keifu-tui --diff <a.json> <b.json> [--json]
+    Show added / removed / changed nodes and edges. Read-only.
+
+  Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
+  NO_COLOR turns colour off; TERM=dumb falls back to plain text.
+  Malformed data (duplicate ids, dangling edges, cycles) is reported
+  by name and nothing is drawn.
+
+Exit codes: 0 ok · 1 data or query error · 2 usage error.
+  --diff exits 0 when the comparison ran, differences or not.
 
 Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
@@ -642,7 +796,7 @@ Without a TTY (or with --print) it is a plain CLI: one view as text.
 Data: the keifu grammar — { nodes, edges, events?, dates? }.
 Same file as @taisukey/keifu. Zero runtime dependencies.`;
 export function loadData(path) {
-    const raw = JSON.parse(readFileSync(path, "utf8"));
+    const raw = JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8"));
     if (typeof raw !== "object" || raw === null)
         throw new Error("data must be a JSON object");
     const d = raw;
@@ -745,7 +899,7 @@ export function overlayLines(screen, overlay, top, left) {
     return out;
 }
 // ---------- interactive ----------
-function interactive(initialData, initial, splash = true) {
+function interactive(initialData, initial, splash = true, color = true) {
     let data = initialData;
     let view = initial;
     let selectedId = viewOrder(data, view)[0];
@@ -762,7 +916,7 @@ function interactive(initialData, initial, splash = true) {
             const cw = charWidth(ch.codePointAt(0));
             const inR = col >= start && col < start + w;
             if (inR && !open) {
-                res += "\x1b[48;5;24m\x1b[97m";
+                res += color ? "\x1b[48;5;24m\x1b[97m" : "\x1b[7m";
                 open = true;
             }
             if (!inR && open) {
@@ -801,7 +955,8 @@ function interactive(initialData, initial, splash = true) {
             lines[lines.length - 1] = fit(` import JSON path: ${promptText}▮`, W);
         else if (status)
             lines[lines.length - 1] = fit(` ${status}`, W);
-        lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
+        if (color)
+            lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
         if (mode === "menu") {
             const menuRowIdx = menuCursor + 2;
             if (lines[menuRowIdx])
@@ -844,7 +999,7 @@ function interactive(initialData, initial, splash = true) {
         let step = 0;
         const drawSplash = () => {
             const ls = splashFrame(step, out.columns ?? 100, out.rows ?? 30)
-                .map((l) => l.replace("◉", "\x1b[93m●\x1b[0m"));
+                .map((l) => color ? l.replace("◉", "\x1b[93m●\x1b[0m") : l);
             out.write("\x1b[H" + ls.join("\n"));
         };
         drawSplash();
@@ -1073,6 +1228,25 @@ function interactive(initialData, initial, splash = true) {
         draw();
     });
 }
+function loadChecked(path, json) {
+    let data;
+    try {
+        data = loadData(path);
+    }
+    catch (e) {
+        console.error(`keifu-tui: cannot read ${path}: ${e.message}`);
+        return undefined;
+    }
+    const problems = validate(data);
+    if (problems.length) {
+        if (json)
+            console.log(JSON.stringify({ ok: false, source: path, problems }, null, 1));
+        else
+            console.error(formatProblems(problems, path));
+        return undefined;
+    }
+    return data;
+}
 function main(argv) {
     let args;
     try {
@@ -1082,18 +1256,27 @@ function main(argv) {
         console.error(`keifu-tui: ${e.message}`);
         return 2;
     }
-    if (args.help || !args.file) {
+    if (args.help) {
         console.log(HELP);
-        return args.help ? 0 : 2;
+        return 0;
     }
-    let data;
-    try {
-        data = loadData(args.file);
+    if (args.diff) {
+        const a = loadChecked(args.diff[0], args.json);
+        if (!a)
+            return 1;
+        const b = loadChecked(args.diff[1], args.json);
+        if (!b)
+            return 1;
+        console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
+        return 0;
     }
-    catch (e) {
-        console.error(`keifu-tui: cannot read ${args.file}: ${e.message}`);
+    if (!args.file) {
+        console.log(HELP);
+        return 2;
+    }
+    const data = loadChecked(args.file, args.json);
+    if (!data)
         return 1;
-    }
     if (args.query) {
         try {
             console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100));
@@ -1104,8 +1287,9 @@ function main(argv) {
             return 1;
         }
     }
-    if (!args.print && !args.json && process.stdout.isTTY) {
-        interactive(data, args.view, args.splash);
+    const dumb = process.env.TERM === "dumb";
+    if (!args.print && !args.json && !dumb && process.stdout.isTTY) {
+        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined);
         return 0;
     }
     if (args.json) {

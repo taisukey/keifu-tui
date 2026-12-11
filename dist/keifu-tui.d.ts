@@ -116,6 +116,47 @@ export declare function stats(data: KeifuData): Stats;
  *  Human output never exceeds `width` columns and folds long lists;
  *  JSON output is never truncated. */
 export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number): string;
+export type Problem = {
+    kind: "duplicate-id";
+    id: string;
+    count: number;
+} | {
+    kind: "dangling-edge";
+    from: string;
+    to: string;
+    missing: "from" | "to" | "both";
+} | {
+    kind: "cycle";
+    path: string[];
+};
+export declare function validate(data: KeifuData): Problem[];
+export declare function formatProblems(problems: Problem[], source: string): string;
+export interface NodeChange {
+    id: string;
+    fields: Record<string, [unknown, unknown]>;
+}
+export interface EdgeChange {
+    from: string;
+    to: string;
+    fields: Record<string, [unknown, unknown]>;
+}
+export interface Diff {
+    added: {
+        nodes: KeifuNode[];
+        edges: KeifuEdge[];
+    };
+    removed: {
+        nodes: KeifuNode[];
+        edges: KeifuEdge[];
+    };
+    changed: {
+        nodes: NodeChange[];
+        edges: EdgeChange[];
+    };
+}
+export declare function diffData(a: KeifuData, b: KeifuData): Diff;
+export declare function diffIsEmpty(d: Diff): boolean;
+export declare function runDiff(a: KeifuData, b: KeifuData, json: boolean, width?: number): string;
 interface Args {
     file?: string;
     view: View;
@@ -127,6 +168,7 @@ interface Args {
         verb: QueryVerb;
         args: string[];
     };
+    diff?: [string, string];
 }
 export declare function parseArgs(argv: string[]): Args;
 export declare function loadData(path: string): KeifuData;

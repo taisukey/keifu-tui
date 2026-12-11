@@ -39,16 +39,24 @@ export declare function index(data: KeifuData): {
     children: Map<string, KeifuEdge[]>;
     parents: Map<string, KeifuEdge[]>;
 };
+export interface FrameLine {
+    text: string;
+    nodeId?: string;
+    depth?: number;
+}
+/** Tree lines. A shared node (several parents) is expanded once; later
+ *  occurrences are reference lines, so a shared-part DAG stays linear
+ *  instead of expanding every path. */
+export declare function treeLines(data: KeifuData): FrameLine[];
+export declare function listLines(data: KeifuData): FrameLine[];
+export declare function timelineLines(data: KeifuData): FrameLine[];
+export declare function graphLines(data: KeifuData): FrameLine[];
 export declare function renderTree(data: KeifuData): string;
 export declare function renderList(data: KeifuData): string;
 export declare function renderTimeline(data: KeifuData): string;
 export declare function renderGraph(data: KeifuData): string;
 export declare function render(data: KeifuData, view: View): string;
 export declare function detail(data: KeifuData, node: KeifuNode): string;
-export interface FrameLine {
-    text: string;
-    nodeId?: string;
-}
 /** View body as lines, each node line carrying its node id for selection. */
 export declare function viewLines(data: KeifuData, view: View): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
@@ -67,7 +75,7 @@ export interface Frame {
     bottom: string;
     footer: string;
 }
-export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): Frame;
+export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number): Frame;
 /** The full screen with the menu open, as plain text (no escape codes). */
 export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
@@ -76,7 +84,9 @@ export declare const SPLASH_STEPS = 8;
 /** One splash frame as plain text lines (accent node is ◉; the interactive
  *  shell colours it). Lines reveal top-down; the title types in at the end. */
 export declare function splashFrame(step: number, width?: number, height?: number): string[];
-export declare const QUERY_VERBS: readonly ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats"];
+/** Shell completion script (bash / zsh / fish), printed by --completions. */
+export declare function completions(shell: string): string;
+export declare const QUERY_VERBS: readonly ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats", "where-used", "qty"];
 export type QueryVerb = (typeof QUERY_VERBS)[number];
 export interface QueryHit {
     id: string;
@@ -88,6 +98,19 @@ export interface QueryHit {
     }[];
 }
 export declare function closeIds(data: KeifuData, id: string): string[];
+/** Direct parents with the edge that uses this node (where-used). */
+export declare function whereUsed(data: KeifuData, id: string): {
+    id: string;
+    label: string;
+    qty?: number;
+}[];
+/** Quantity roll-up: how many of each descendant one unit of `id` needs,
+ *  multiplying edge qty along every path and summing across paths. */
+export declare function qtyRollup(data: KeifuData, id: string): {
+    id: string;
+    label: string;
+    qty: number;
+}[];
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export declare function ancestors(data: KeifuData, id: string): QueryHit[];
 /** Everything that hangs below `id` (edges walked downward). */
@@ -164,6 +187,8 @@ interface Args {
     help: boolean;
     splash: boolean;
     json: boolean;
+    exitCode: boolean;
+    completions?: string;
     query?: {
         verb: QueryVerb;
         args: string[];

@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 13.5 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 16.7 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -60,9 +60,10 @@ cat data.json | keifu-tui - --print       # - reads stdin
 ```
 
 `--query` is the agent tool surface: read-only questions over the grammar,
-named as a person would ask them. Eight verbs — `ancestors <id>`,
+named as a person would ask them. Ten verbs — `ancestors <id>`,
 `descendants <id>`, `path <id> <id>`, `node <id>`, `search <term>`,
-`roots`, `leaves`, `stats`. Answers carry their evidence (depth and the
+`roots`, `leaves`, `stats`, `where-used <id>` (who uses this part),
+`qty <id>` (how many of each descendant one unit needs). Answers carry their evidence (depth and the
 edges walked); `--json` also shapes `--print` output. The state is the
 JSON file itself, so agents ask the lineage instead of driving the screen.
 
@@ -72,7 +73,9 @@ duplicate ids, dangling edges, cycles — is reported by name and nothing
 is drawn; the tool never repairs your data for you. `NO_COLOR` turns
 colour off, `TERM=dumb` falls back to plain text. Exit codes: 0 ok,
 1 data or query error, 2 usage error (`--diff` exits 0 when the
-comparison ran, differences or not).
+comparison ran, differences or not; `--exit-code` makes it exit 1
+when there are differences). Shell completions: `--completions bash|zsh|fish`.
+In the TUI, `/` searches and `n` jumps to the next match.
 
 The data file is the keifu grammar — the same JSON that `@taisukey/keifu` renders in a browser:
 
@@ -124,7 +127,7 @@ Most JavaScript visualization libraries add renderers inside the web: SVG, Canva
 
 ```sh
 npm install
-npm test        # builds with tsc, then runs node --test (32 tests)
+npm test        # builds with tsc, then runs node --test (39 tests)
 npm run build
 ```
 

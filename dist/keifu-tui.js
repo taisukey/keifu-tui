@@ -39,39 +39,40 @@ function edgeSuffix(e) {
     const lbl = e.label ? ` — ${e.label}` : "";
     return `${qty}${derive}${lbl}`;
 }
-// ---------- views (pure string builders, testable) ----------
-export function renderTree(data) {
+/** Tree lines. A shared node (several parents) is expanded once; later
+ *  occurrences are reference lines, so a shared-part DAG stays linear
+ *  instead of expanding every path. */
+export function treeLines(data) {
     const { byId, children, parents } = index(data);
     const roots = data.nodes.filter((n) => !(parents.get(n.id)?.length));
-    const lines = [];
-    const walk = (node, prefix, isLast, isRoot, path) => {
-        lines.push(isRoot ? label(node) : `${prefix}${isLast ? "└─ " : "├─ "}${label(node)}`);
-        if (path.has(node.id)) {
-            lines.push(`${prefix}${isLast ? "   " : "│  "}↩ (cycle)`);
-            return;
-        }
-        const nextPath = new Set(path).add(node.id);
+    const out = [];
+    const expanded = new Set();
+    const stack = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
+    while (stack.length) {
+        const { node, prefix, isLast, isRoot, suffix, depth } = stack.pop();
+        const head = isRoot ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`;
         const kids = children.get(node.id) ?? [];
+        if (expanded.has(node.id)) {
+            out.push({ text: `${head}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth });
+            continue;
+        }
+        expanded.add(node.id);
+        out.push({ text: `${head}${label(node)}${suffix}`, nodeId: node.id, depth });
+        const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
+        const items = [];
         kids.forEach((e, i) => {
-            const child = byId.get(e.to);
-            if (!child)
+            const c = byId.get(e.to);
+            if (!c)
                 return;
-            const last = i === kids.length - 1;
-            const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
-            // edge suffix is shown on the child's line
-            const saved = child.label;
-            const walkChild = { ...child, label: `${saved}${edgeSuffix(e)}` };
-            // meta.code belongs to the child; the spread keeps it
-            walk(walkChild, childPrefix, last, false, nextPath);
+            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: edgeSuffix(e), depth: depth + 1 });
         });
-    };
-    for (const r of roots)
-        walk(r, "", true, true, new Set());
+        stack.push(...items.reverse());
+    }
     if (!roots.length && data.nodes.length)
-        lines.push("(no root nodes — every node has a parent; check for a cycle)");
-    return lines.join("\n");
+        out.push({ text: "(no root nodes — every node has a parent; check for a cycle)" });
+    return out;
 }
-export function renderList(data) {
+export function listLines(data) {
     const { children, parents } = index(data);
     const groups = new Map();
     for (const n of data.nodes) {
@@ -80,17 +81,17 @@ export function renderList(data) {
     }
     const lines = [];
     for (const [g, nodes] of [...groups.entries()].sort()) {
-        lines.push(`## ${g}`);
+        lines.push({ text: `## ${g}` });
         for (const n of nodes) {
             const out = children.get(n.id)?.length ?? 0;
             const into = parents.get(n.id)?.length ?? 0;
             const role = n.meta?.role ? ` — ${n.meta.role}` : "";
-            lines.push(`  • ${label(n)}${role}  (in ${into} / out ${out})`);
+            lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})`, nodeId: n.id });
         }
     }
-    return lines.join("\n");
+    return lines;
 }
-export function renderTimeline(data) {
+export function timelineLines(data) {
     const days = new Set();
     for (const n of data.nodes)
         if (n.day != null)
@@ -98,35 +99,39 @@ export function renderTimeline(data) {
     for (const e of data.events ?? [])
         days.add(e.day);
     if (!days.size)
-        return "(no day data — nodes and events carry no `day`)";
+        return [{ text: "(no day data — nodes and events carry no `day`)" }];
     const lines = [];
     for (const d of [...days].sort((a, b) => a - b)) {
         const date = data.dates?.[d] ? ` ${data.dates[d]}` : "";
-        lines.push(`Day ${d}${date}`);
+        lines.push({ text: `Day ${d}${date}` });
         for (const ev of (data.events ?? []).filter((e) => e.day === d))
-            lines.push(`  ★ ${ev.text}`);
+            lines.push({ text: `  ★ ${ev.text}` });
         for (const n of data.nodes.filter((n) => n.day === d))
-            lines.push(`  • ${label(n)}`);
+            lines.push({ text: `  • ${label(n)}`, nodeId: n.id });
     }
-    return lines.join("\n");
+    return lines;
 }
-export function renderGraph(data) {
+export function graphLines(data) {
     const { byId, children, parents } = index(data);
     const name = (id) => byId.get(id)?.label ?? id;
     const lines = [];
     for (const n of data.nodes) {
         const kids = (children.get(n.id) ?? []).map((e) => `${name(e.to)}${edgeSuffix(e)}`);
         const pars = (parents.get(n.id) ?? []).map((e) => name(e.from));
-        lines.push(label(n));
+        lines.push({ text: label(n), nodeId: n.id });
         if (pars.length)
-            lines.push(`  ← ${pars.join(", ")}`);
+            lines.push({ text: `  ← ${pars.join(", ")}` });
         if (kids.length)
-            lines.push(`  → ${kids.join(", ")}`);
+            lines.push({ text: `  → ${kids.join(", ")}` });
         if (!pars.length && !kids.length)
-            lines.push(`  (isolated)`);
+            lines.push({ text: `  (isolated)` });
     }
-    return lines.join("\n");
+    return lines;
 }
+export function renderTree(data) { return treeLines(data).map((l) => l.text).join("\n"); }
+export function renderList(data) { return listLines(data).map((l) => l.text).join("\n"); }
+export function renderTimeline(data) { return timelineLines(data).map((l) => l.text).join("\n"); }
+export function renderGraph(data) { return graphLines(data).map((l) => l.text).join("\n"); }
 export function render(data, view) {
     switch (view) {
         case "tree": return renderTree(data);
@@ -154,57 +159,18 @@ export function detail(data, node) {
         lines.push(`  children: ${kids.map((e) => `${name(e.to)}${edgeSuffix(e)}`).join(", ")}`);
     return lines.join("\n");
 }
+// ---------- TUI frame (paned, OpenCode-style layout) ----------
 /** View body as lines, each node line carrying its node id for selection. */
 export function viewLines(data, view) {
-    if (view === "tree") {
-        // Rebuild the tree walk with ids attached.
-        const { byId, children, parents } = index(data);
-        const out = [];
-        const walk = (node, prefix, isLast, isRoot, path, suffix) => {
-            out.push({ text: isRoot ? `${label(node)}${suffix}` : `${prefix}${isLast ? "└─ " : "├─ "}${label(node)}${suffix}`, nodeId: node.id });
-            if (path.has(node.id)) {
-                out.push({ text: `${prefix}${isLast ? "   " : "│  "}↩ (cycle)` });
-                return;
-            }
-            const next = new Set(path).add(node.id);
-            const kids = children.get(node.id) ?? [];
-            kids.forEach((e, i) => {
-                const c = byId.get(e.to);
-                if (!c)
-                    return;
-                walk(c, isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`, i === kids.length - 1, false, next, edgeSuffix(e));
-            });
-        };
-        for (const r of data.nodes.filter((n) => !(parents.get(n.id)?.length)))
-            walk(r, "", true, true, new Set(), "");
-        return out.length ? out : data.nodes.map((n) => ({ text: label(n), nodeId: n.id }));
-    }
-    if (view === "list") {
-        const lines = [];
-        let group = "";
-        for (const line of renderList(data).split("\n")) {
-            if (line.startsWith("## ")) {
-                group = line;
-                lines.push({ text: line });
-                continue;
-            }
-            const m = line.trim();
-            const node = data.nodes.find((n) => m.startsWith("• " + n.label));
-            lines.push({ text: line, nodeId: node?.id });
+    switch (view) {
+        case "tree": {
+            const ls = treeLines(data);
+            return ls.length ? ls : data.nodes.map((n) => ({ text: label(n), nodeId: n.id }));
         }
-        void group;
-        return lines;
+        case "list": return listLines(data);
+        case "timeline": return timelineLines(data);
+        case "graph": return graphLines(data);
     }
-    if (view === "timeline") {
-        return renderTimeline(data).split("\n").map((line) => {
-            const node = data.nodes.find((n) => line.trim().startsWith("• " + n.label));
-            return { text: line, nodeId: node?.id };
-        });
-    }
-    return renderGraph(data).split("\n").map((line) => {
-        const node = data.nodes.find((n) => line === label(n));
-        return { text: line, nodeId: node?.id };
-    });
 }
 /** Node ids in the order the current view presents them (selection order). */
 export function viewOrder(data, view) {
@@ -220,8 +186,8 @@ export function charWidth(cp) {
         return 0;
     if (cp < 32 || (cp >= 0x7f && cp < 0xa0))
         return 0;
-    if (cp >= 0x300 && cp <= 0x36f)
-        return 0; // combining diacritics
+    if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a)
+        return 0; // combining marks (incl. NFD kana voicing)
     if ((cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
         (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals … Yi
         (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
@@ -229,7 +195,7 @@ export function charWidth(cp) {
         (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK compatibility forms
         (cp >= 0xff00 && cp <= 0xff60) || // fullwidth forms
         (cp >= 0xffe0 && cp <= 0xffe6) ||
-        (cp >= 0x1f300 && cp <= 0x1faff) || // emoji blocks
+        (cp >= 0x1f300 && cp <= 0x1faff) || cp === 0x2705 || cp === 0x2b50 || // emoji blocks + ✅ ⭐
         (cp >= 0x20000 && cp <= 0x3fffd) // CJK extension planes
     )
         return 2;
@@ -276,40 +242,41 @@ function wrap(s, w) {
         out.push(cur);
     return out;
 }
-export function buildFrame(data, view, selectedId, width = 100, height = 30) {
-    const w = Math.max(40, width);
-    const leftW = Math.floor((w - 3) * 0.58);
-    const rightW = w - 3 - leftW;
+export function buildFrame(data, view, selectedId, width = 100, height = 30, selectedRow) {
+    const w = Math.max(24, width);
+    const narrow = w < 56;
+    const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
+    const rightW = narrow ? 0 : w - 3 - leftW;
     const bodyH = Math.max(3, height - 5);
     const lines = viewLines(data, view);
     const order = viewOrder(data, view);
-    const selIdx = Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
+    const selIdx = selectedRow !== undefined && lines[selectedRow]?.nodeId ? selectedRow : Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
     let start = 0;
     if (selIdx >= bodyH)
         start = selIdx - bodyH + 1;
     const visible = lines.slice(start, start + bodyH);
     const node = data.nodes.find((n) => n.id === selectedId) ?? data.nodes[0];
-    const detailLines = node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
+    const detailLines = !narrow && node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
     const tabs = VIEWS.map((v) => (v === view ? `[${v}]` : ` ${v} `)).join(" ");
     const counts = `${data.nodes.length} nodes / ${data.edges.length} edges`;
     const header = fit(` ●─◉  ${tabs}`, w - visLen(counts) - 1) + " " + counts;
     const top = `┌ ${fit(view + " ", leftW - 2)}┬ ${fit("detail ", rightW - 2)}┐`.slice(0, w);
-    const topBuilt = "┌" + "─".repeat(leftW) + "┬" + "─".repeat(rightW) + "┐";
+    const topBuilt = narrow ? "┌" + "─".repeat(leftW) + "┐" : "┌" + "─".repeat(leftW) + "┬" + "─".repeat(rightW) + "┐";
     void top;
     const rows = Array.from({ length: bodyH }, (_, i) => {
         const l = visible[i];
         const r = detailLines[i] ?? "";
-        return { left: fit(l ? " " + l.text : "", leftW), right: fit(r ? " " + r : "", rightW), selected: !!l && !!selectedId && l.nodeId === selectedId };
+        return { left: fit(l ? " " + l.text : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId };
     });
-    const bottom = "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
+    const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
     const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
-    const footer = fit(` ↑↓/jk move · Tab view · 1-4 direct · g/G top/bottom · q quit`, w - visLen(pos) - 1) + " " + pos;
+    const footer = fit(` ↑↓/jk move · Tab view · 1-4 · / search · g/G · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
     return { header, top: topBuilt, rows, bottom, footer };
 }
 /** The full screen with the menu open, as plain text (no escape codes). */
 export function renderMenuFrame(data, view, selectedId, cursor, width = 100, height = 30) {
     const f = buildFrame(data, view, selectedId, width, height);
-    const lines = [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer];
+    const lines = [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer];
     const leftW = Math.floor((Math.max(40, width) - 3) * 0.58);
     const padded = menuLines(cursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
     return overlayLines(lines, padded, 1, 1).join("\n");
@@ -317,7 +284,7 @@ export function renderMenuFrame(data, view, selectedId, cursor, width = 100, hei
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
 export function renderFrame(data, view, selectedId, width = 100, height = 30) {
     const f = buildFrame(data, view, selectedId, width, height);
-    return [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer].join("\n");
+    return [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer].join("\n");
 }
 // ---------- splash (experiment 4: startup logo animation) ----------
 const LOGO = [
@@ -349,13 +316,51 @@ export function splashFrame(step, width = 96, height = 26) {
         ...lines.map((l) => padX + l),
     ];
 }
+/** Shell completion script (bash / zsh / fish), printed by --completions. */
+export function completions(shell) {
+    const flags = "--print --json --no-splash --view --query --diff --exit-code --completions --help";
+    const verbs = QUERY_VERBS.join(" ");
+    if (shell === "bash")
+        return [
+            "_keifu_tui() {",
+            "  local cur prev; cur=${COMP_WORDS[COMP_CWORD]}; prev=${COMP_WORDS[COMP_CWORD-1]}",
+            `  case $prev in --view) COMPREPLY=($(compgen -W "tree list timeline graph" -- $cur));;`,
+            `    --query) COMPREPLY=($(compgen -W "${verbs}" -- $cur));;`,
+            `    --completions) COMPREPLY=($(compgen -W "bash zsh fish" -- $cur));;`,
+            `    *) COMPREPLY=($(compgen -W "${flags}" -- $cur) $(compgen -f -X '!*.json' -- $cur));; esac`,
+            "}",
+            "complete -F _keifu_tui keifu-tui",
+        ].join("\n");
+    if (shell === "zsh")
+        return [
+            "#compdef keifu-tui",
+            "_arguments \\",
+            "  '--print[plain text output]' '--json[JSON output]' '--no-splash[skip splash]' \\",
+            "  '--view[view]:view:(tree list timeline graph)' \\",
+            "  '--query[query verb]:verb:(" + verbs + ")' \\",
+            "  '--diff[compare two files]:a:_files -g *.json' '--exit-code[diff exits 1 on differences]' \\",
+            "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' \\",
+            "  '*:data file:_files -g *.json'",
+        ].join("\n");
+    return [
+        "complete -c keifu-tui -l print -d 'plain text output'",
+        "complete -c keifu-tui -l json -d 'JSON output'",
+        "complete -c keifu-tui -l no-splash -d 'skip splash'",
+        "complete -c keifu-tui -l view -xa 'tree list timeline graph'",
+        `complete -c keifu-tui -l query -xa '${verbs}'`,
+        "complete -c keifu-tui -l diff -rF",
+        "complete -c keifu-tui -l exit-code -d 'diff exits 1 on differences'",
+        "complete -c keifu-tui -l completions -xa 'bash zsh fish'",
+        "complete -c keifu-tui -l help",
+    ].join("\n");
+}
 // ---------- CLI ----------
 // ---- Query: the agent tool surface (0.3.0) ----
 // Read-only questions over the grammar. The state is the JSON file itself,
 // so agents ask the lineage instead of driving the screen. Eight verbs,
 // named as the questions a person would ask; no query language.
-export const QUERY_VERBS = ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats"];
-const QUERY_ARITY = { ancestors: 1, descendants: 1, path: 2, node: 1, search: 1, roots: 0, leaves: 0, stats: 0 };
+export const QUERY_VERBS = ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats", "where-used", "qty"];
+const QUERY_ARITY = { ancestors: 1, descendants: 1, path: 2, node: 1, search: 1, roots: 0, leaves: 0, stats: 0, "where-used": 1, qty: 1 };
 export function closeIds(data, id) {
     const t = id.toLowerCase();
     const prefix = t.slice(0, 3);
@@ -400,6 +405,34 @@ function walk(data, id, up) {
     }
     return [...hits.values()].sort((a, b) => a.depth - b.depth || a.id.localeCompare(b.id));
 }
+/** Direct parents with the edge that uses this node (where-used). */
+export function whereUsed(data, id) {
+    requireNode(data, id);
+    const { byId, parents } = index(data);
+    return (parents.get(id) ?? []).map((e) => ({
+        id: e.from, label: byId.get(e.from)?.label ?? e.from, ...(e.qty !== undefined ? { qty: e.qty } : {}),
+    }));
+}
+/** Quantity roll-up: how many of each descendant one unit of `id` needs,
+ *  multiplying edge qty along every path and summing across paths. */
+export function qtyRollup(data, id) {
+    requireNode(data, id);
+    const { byId, children } = index(data);
+    const totals = new Map();
+    const stack = [{ id, mult: 1 }];
+    let guard = 0;
+    while (stack.length && guard++ < 1000000) {
+        const cur = stack.pop();
+        for (const e of children.get(cur.id) ?? []) {
+            const q = cur.mult * (e.qty ?? 1);
+            totals.set(e.to, (totals.get(e.to) ?? 0) + q);
+            stack.push({ id: e.to, mult: q });
+        }
+    }
+    return [...totals.entries()]
+        .map(([nid, qty]) => ({ id: nid, label: byId.get(nid)?.label ?? nid, qty }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+}
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export function ancestors(data, id) { return walk(data, id, true); }
 /** Everything that hangs below `id` (edges walked downward). */
@@ -437,25 +470,28 @@ export function findPath(data, a, b) {
         return undefined;
     };
     const countPaths = (from, to, cap) => {
-        let count = 0;
-        const seen = new Set([from]);
-        const dfs = (cur) => {
-            if (count > cap)
-                return;
-            if (cur === to) {
-                count++;
-                return;
-            }
+        // Memoised DP over the DAG (data is validated acyclic before queries);
+        // counting simple paths by enumeration is exponential in depth.
+        const memo = new Map();
+        const count = (cur) => {
+            if (cur === to)
+                return 1;
+            const hit = memo.get(cur);
+            if (hit !== undefined)
+                return hit;
+            memo.set(cur, 0); // cycle guard
+            let total = 0;
             for (const e of children.get(cur) ?? []) {
-                if (seen.has(e.to))
-                    continue;
-                seen.add(e.to);
-                dfs(e.to);
-                seen.delete(e.to);
+                total += count(e.to);
+                if (total > cap) {
+                    total = cap + 1;
+                    break;
+                }
             }
+            memo.set(cur, total);
+            return total;
         };
-        dfs(from);
-        return count;
+        return count(from);
     };
     let path = bfs(a, b);
     let dir = [a, b];
@@ -481,11 +517,27 @@ export function leaves(data) {
     return data.nodes.filter((n) => !(children.get(n.id)?.length));
 }
 export function stats(data) {
-    const { parents } = index(data);
+    const { children, parents } = index(data);
+    // Longest downward chain via Kahn topological order: one linear pass.
+    const indeg = new Map();
+    const ids = new Set(data.nodes.map((n) => n.id));
+    for (const n of data.nodes)
+        indeg.set(n.id, (parents.get(n.id) ?? []).filter((e) => ids.has(e.from)).length);
+    const depth = new Map();
+    const queue = data.nodes.filter((n) => (indeg.get(n.id) ?? 0) === 0).map((n) => n.id);
+    for (const id of queue)
+        depth.set(id, 0);
     let maxDepth = 0;
-    for (const n of data.nodes) {
-        for (const h of ancestors(data, n.id))
-            maxDepth = Math.max(maxDepth, h.depth);
+    for (let qi = 0; qi < queue.length; qi++) {
+        const cur = queue[qi];
+        const d = depth.get(cur) ?? 0;
+        maxDepth = Math.max(maxDepth, d);
+        for (const e of children.get(cur) ?? []) {
+            depth.set(e.to, Math.max(depth.get(e.to) ?? 0, d + 1));
+            indeg.set(e.to, (indeg.get(e.to) ?? 0) - 1);
+            if (indeg.get(e.to) === 0)
+                queue.push(e.to);
+        }
     }
     return {
         nodes: data.nodes.length,
@@ -569,6 +621,25 @@ export function runQuery(data, verb, args, json, width = 100) {
                 return JSON.stringify({ query: verb, count: found.length, results: found.map(brief) }, null, 1);
             return [...nodeLines(found, width), `${found.length} ${verb}`].join("\n");
         }
+        case "where-used": {
+            const id = args[0];
+            const used = whereUsed(data, id);
+            if (json)
+                return JSON.stringify({ query: verb, id, count: used.length, results: used }, null, 1);
+            const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
+            return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
+                `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
+        }
+        case "qty": {
+            const id = args[0];
+            const roll = qtyRollup(data, id);
+            if (json)
+                return JSON.stringify({ query: verb, id, count: roll.length, results: roll }, null, 1);
+            const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}`, width).trimEnd());
+            if (roll.length > HUMAN_CAP)
+                lines.push(`  … and ${roll.length - HUMAN_CAP} more (all with --json)`);
+            return [fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(), ...lines].join("\n");
+        }
         case "stats": {
             const st = stats(data);
             if (json)
@@ -594,35 +665,47 @@ export function validate(data) {
         if (mf || mt)
             problems.push({ kind: "dangling-edge", from: e.from, to: e.to, missing: mf && mt ? "both" : mf ? "from" : "to" });
     }
-    // Cycles: DFS with colours; report each back-edge cycle once, with its path.
+    // Cycles: iterative DFS with colours (deep lineages must not overflow
+    // the call stack); report each back-edge cycle once, with its path.
     const { children } = index(data);
     const state = new Map(); // 1 = on stack, 2 = done
-    const stack = [];
     const seenCycle = new Set();
-    const visit = (id) => {
-        state.set(id, 1);
-        stack.push(id);
-        for (const e of children.get(id) ?? []) {
+    let cycleCount = 0;
+    for (const start of data.nodes) {
+        if (state.get(start.id) !== undefined)
+            continue;
+        const stack = [{ id: start.id, next: 0 }];
+        const path = [start.id];
+        state.set(start.id, 1);
+        while (stack.length) {
+            const frame = stack[stack.length - 1];
+            const kids = children.get(frame.id) ?? [];
+            if (frame.next >= kids.length) {
+                stack.pop();
+                path.pop();
+                state.set(frame.id, 2);
+                continue;
+            }
+            const e = kids[frame.next++];
             if (!ids.has(e.to))
                 continue;
-            const s = state.get(e.to);
-            if (s === 1) {
-                const path = [...stack.slice(stack.indexOf(e.to)), e.to];
-                const key = [...new Set(path)].sort().join("\0");
-                if (!seenCycle.has(key) && problems.filter((p) => p.kind === "cycle").length < 10) {
+            const st = state.get(e.to);
+            if (st === 1) {
+                const cyc = [...path.slice(path.indexOf(e.to)), e.to];
+                const key = [...new Set(cyc)].sort().join("\0");
+                if (!seenCycle.has(key) && cycleCount < 10) {
                     seenCycle.add(key);
-                    problems.push({ kind: "cycle", path });
+                    cycleCount++;
+                    problems.push({ kind: "cycle", path: cyc });
                 }
             }
-            else if (s === undefined)
-                visit(e.to);
+            else if (st === undefined) {
+                state.set(e.to, 1);
+                stack.push({ id: e.to, next: 0 });
+                path.push(e.to);
+            }
         }
-        stack.pop();
-        state.set(id, 2);
-    };
-    for (const n of data.nodes)
-        if (state.get(n.id) === undefined)
-            visit(n.id);
+    }
     return problems;
 }
 export function formatProblems(problems, source) {
@@ -639,13 +722,12 @@ export function formatProblems(problems, source) {
     return lines.join("\n");
 }
 const NODE_FIELDS = ["label", "kind", "group", "day", "superseded"];
+const META_FIELDS = ["code", "note", "role"];
 const EDGE_FIELDS = ["qty", "label", "type", "day"];
 const edgeKey = (e) => `${e.from}\0${e.to}`;
 export function diffData(a, b) {
     const aNodes = new Map(a.nodes.map((n) => [n.id, n]));
     const bNodes = new Map(b.nodes.map((n) => [n.id, n]));
-    const aEdges = new Map(a.edges.map((e) => [edgeKey(e), e]));
-    const bEdges = new Map(b.edges.map((e) => [edgeKey(e), e]));
     const diff = { added: { nodes: [], edges: [] }, removed: { nodes: [], edges: [] }, changed: { nodes: [], edges: [] } };
     for (const n of b.nodes)
         if (!aNodes.has(n.id))
@@ -660,26 +742,40 @@ export function diffData(a, b) {
         for (const f of NODE_FIELDS)
             if (n[f] !== m[f])
                 fields[f] = [n[f] ?? null, m[f] ?? null];
-        if ((n.meta?.code ?? null) !== (m.meta?.code ?? null))
-            fields["meta.code"] = [n.meta?.code ?? null, m.meta?.code ?? null];
+        for (const f of META_FIELDS)
+            if ((n.meta?.[f] ?? null) !== (m.meta?.[f] ?? null))
+                fields[`meta.${f}`] = [n.meta?.[f] ?? null, m.meta?.[f] ?? null];
         if (Object.keys(fields).length)
             diff.changed.nodes.push({ id: n.id, fields });
     }
-    for (const e of b.edges)
-        if (!aEdges.has(edgeKey(e)))
-            diff.added.edges.push(e);
-    for (const e of a.edges) {
-        const m = bEdges.get(edgeKey(e));
-        if (!m) {
-            diff.removed.edges.push(e);
-            continue;
+    const groupEdges = (edges) => {
+        const g = new Map();
+        for (const e of edges)
+            (g.get(edgeKey(e)) ?? g.set(edgeKey(e), []).get(edgeKey(e))).push(e);
+        return g;
+    };
+    const aGroups = groupEdges(a.edges), bGroups = groupEdges(b.edges);
+    const sameEdge = (x, y) => EDGE_FIELDS.every((f) => x[f] === y[f]);
+    for (const key of new Set([...aGroups.keys(), ...bGroups.keys()])) {
+        const as = [...(aGroups.get(key) ?? [])], bs = [...(bGroups.get(key) ?? [])];
+        for (let i = as.length - 1; i >= 0; i--) {
+            const j = bs.findIndex((y) => sameEdge(as[i], y));
+            if (j >= 0) {
+                as.splice(i, 1);
+                bs.splice(j, 1);
+            }
         }
-        const fields = {};
-        for (const f of EDGE_FIELDS)
-            if (e[f] !== m[f])
-                fields[f] = [e[f] ?? null, m[f] ?? null];
-        if (Object.keys(fields).length)
-            diff.changed.edges.push({ from: e.from, to: e.to, fields });
+        while (as.length && bs.length) {
+            const e = as.shift(), m = bs.shift();
+            const fields = {};
+            for (const f of EDGE_FIELDS)
+                if (e[f] !== m[f])
+                    fields[f] = [e[f] ?? null, m[f] ?? null];
+            if (Object.keys(fields).length)
+                diff.changed.edges.push({ from: e.from, to: e.to, fields });
+        }
+        diff.removed.edges.push(...as);
+        diff.added.edges.push(...bs);
     }
     return diff;
 }
@@ -718,7 +814,7 @@ export function runDiff(a, b, json, width = 100) {
     return lines.join("\n");
 }
 export function parseArgs(argv) {
-    const args = { view: "tree", print: false, help: false, splash: true, json: false };
+    const args = { view: "tree", print: false, help: false, splash: true, json: false, exitCode: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === "-h" || a === "--help")
@@ -747,6 +843,14 @@ export function parseArgs(argv) {
         }
         else if (a === "--no-splash")
             args.splash = false;
+        else if (a === "--exit-code")
+            args.exitCode = true;
+        else if (a === "--completions") {
+            const shell = argv[++i];
+            if (!shell || !["bash", "zsh", "fish"].includes(shell))
+                throw new Error("--completions needs bash | zsh | fish");
+            args.completions = shell;
+        }
         else if (a === "--view") {
             const v = argv[++i];
             if (!VIEWS.includes(v))
@@ -773,9 +877,13 @@ Usage:
   keifu-tui <data.json> --query <verb> [args] [--json]
     verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
            search <term> | roots | leaves | stats
+           where-used <id> | qty <id>  (direct users / quantity roll-up)
     --json also shapes --print output. Queries are read-only.
-  keifu-tui --diff <a.json> <b.json> [--json]
+  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code]
     Show added / removed / changed nodes and edges. Read-only.
+    --exit-code makes --diff exit 1 when there are differences.
+  keifu-tui --completions bash|zsh|fish
+    Print a shell completion script.
 
   Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
   NO_COLOR turns colour off; TERM=dumb falls back to plain text.
@@ -789,6 +897,7 @@ Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
   PgUp / PgDn jump 10          g / G      top / bottom
   m / click ●─◉  menu          i          import JSON
+  /           search           n          next match
   s           replay splash    h          help
   q           quit
 
@@ -927,6 +1036,8 @@ function interactive(initialData, initial, splash = true, color = true) {
     let data = initialData;
     let view = initial;
     let selectedId = viewOrder(data, view)[0];
+    let selRow = 0; // selection is a row, not just an id (shared parts repeat)
+    let searchTerm = "";
     let mode = "main";
     let menuCursor = 0; // index into MENU_ITEMS
     let promptText = "";
@@ -956,16 +1067,16 @@ function interactive(initialData, initial, splash = true, color = true) {
     };
     const draw = () => {
         const W = out.columns ?? 100;
-        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30);
+        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow);
         // Compose PLAIN lines first, overlay second, colour last: splicing a line
         // that already carries escape codes miscounts its display width and the
         // row overflows the terminal (the 0.2.0 menu wrap bug).
         let lines = [f.header, f.top];
-        let selRow = -1;
+        let selScreenRow = -1;
         f.rows.forEach((r, i) => {
             if (r.selected)
-                selRow = i + 2;
-            lines.push(`│${r.left}│${r.right}│`);
+                selScreenRow = i + 2;
+            lines.push(r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`);
         });
         lines.push(f.bottom, f.footer);
         if (mode === "menu") {
@@ -977,6 +1088,8 @@ function interactive(initialData, initial, splash = true, color = true) {
             lines = overlayLines(lines, HELP_LINES, 2, 4);
         if (mode === "prompt")
             lines[lines.length - 1] = fit(` import JSON path: ${promptText}▮`, W);
+        else if (mode === "search")
+            lines[lines.length - 1] = fit(` /${promptText}▮`, W);
         else if (status)
             lines[lines.length - 1] = fit(` ${status}`, W);
         if (color)
@@ -986,22 +1099,49 @@ function interactive(initialData, initial, splash = true, color = true) {
             if (lines[menuRowIdx])
                 lines[menuRowIdx] = colorRange(lines[menuRowIdx], 1, MENU_W);
         }
-        else if (mode === "main" && selRow >= 0) {
+        else if (mode === "main" && selScreenRow >= 0) {
             const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
-            lines[selRow] = colorRange(lines[selRow], 1, leftW);
+            lines[selScreenRow] = colorRange(lines[selScreenRow], 1, leftW);
         }
         out.write("\x1b[H" + lines.join("\n"));
     };
     const move = (d) => {
-        const order = viewOrder(data, view);
-        const i = Math.max(0, order.indexOf(selectedId ?? order[0]));
-        selectedId = order[Math.min(order.length - 1, Math.max(0, i + d))];
+        const lines = viewLines(data, view);
+        const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
+        if (!rows.length)
+            return;
+        const cur = Math.max(0, rows.indexOf(selRow));
+        selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))];
+        selectedId = lines[selRow]?.nodeId;
+    };
+    const jumpToRow = (row) => {
+        const lines = viewLines(data, view);
+        if (lines[row]?.nodeId) {
+            selRow = row;
+            selectedId = lines[row].nodeId;
+        }
+    };
+    const findNext = (term, from) => {
+        const t = term.toLowerCase();
+        const lines = viewLines(data, view);
+        for (let k = 1; k <= lines.length; k++) {
+            const i = (from + k) % lines.length;
+            const l = lines[i];
+            if (l.nodeId && (l.text.toLowerCase().includes(t) || l.nodeId.toLowerCase().includes(t))) {
+                jumpToRow(i);
+                status = `/${term} — ${l.nodeId}`;
+                return true;
+            }
+        }
+        status = `/${term} — no match`;
+        return false;
     };
     const setView = (v) => {
         view = v;
-        const order = viewOrder(data, view);
-        if (!selectedId || !order.includes(selectedId))
-            selectedId = order[0];
+        const lines = viewLines(data, view);
+        const i = lines.findIndex((l) => l.nodeId === selectedId);
+        selRow = i >= 0 ? i : Math.max(0, lines.findIndex((l) => l.nodeId));
+        selectedId = lines[selRow]?.nodeId ?? selectedId;
     };
     let restored = false;
     const restore = () => {
@@ -1031,7 +1171,7 @@ function interactive(initialData, initial, splash = true, color = true) {
         const drawSplash = () => {
             const ls = splashFrame(step, out.columns ?? 100, out.rows ?? 30)
                 .map((l) => color ? l.replace("◉", "\x1b[93m●\x1b[0m") : l);
-            out.write("\x1b[H" + ls.join("\n"));
+            out.write("\x1b[2J\x1b[H" + ls.join("\n"));
         };
         drawSplash();
         if (splashTimer)
@@ -1099,7 +1239,7 @@ function interactive(initialData, initial, splash = true, color = true) {
         startSplash();
     else
         draw();
-    input.on("data", (chunk) => {
+    const handleKey = (chunk) => {
         // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
         const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
         if (mouse) {
@@ -1158,6 +1298,31 @@ function interactive(initialData, initial, splash = true, color = true) {
         }
         status = "";
         const key = chunk;
+        if (mode === "search") {
+            if (key === "\r" || key === "\n") {
+                searchTerm = promptText.trim();
+                mode = "main";
+                if (searchTerm)
+                    findNext(searchTerm, selRow - 1);
+                draw();
+                return;
+            }
+            if (key === "\x1b" || key === "\x03") {
+                mode = "main";
+                draw();
+                return;
+            }
+            if (key === "\x7f" || key === "\x08") {
+                promptText = promptText.slice(0, -1);
+                draw();
+                return;
+            }
+            if (!key.startsWith("\x1b") && key >= " ") {
+                promptText += key;
+                draw();
+            }
+            return;
+        }
         if (mode === "prompt") {
             if (key === "\r" || key === "\n") {
                 const path = promptText.trim();
@@ -1172,6 +1337,7 @@ function interactive(initialData, initial, splash = true, color = true) {
                         else {
                             data = next;
                             selectedId = viewOrder(data, view)[0];
+                            selRow = 0;
                             status = `loaded: ${path} (${data.nodes.length} nodes)`;
                         }
                     }
@@ -1209,12 +1375,12 @@ function interactive(initialData, initial, splash = true, color = true) {
                 draw();
                 return;
             }
-            if (key === "\x1b[B" || key === "j") {
+            if (key === "\x1b[B" || key === "\x1bOB" || key === "j") {
                 moveMenu(1);
                 draw();
                 return;
             }
-            if (key === "\x1b[A" || key === "k") {
+            if (key === "\x1b[A" || key === "\x1bOA" || key === "k") {
                 moveMenu(-1);
                 draw();
                 return;
@@ -1256,25 +1422,41 @@ function interactive(initialData, initial, splash = true, color = true) {
             setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
         else if (["1", "2", "3", "4"].includes(key))
             setView(VIEWS[Number(key) - 1]);
-        else if (key === "\x1b[B" || key === "j")
+        else if (key === "\x1b[B" || key === "\x1bOB" || key === "j")
             move(1);
-        else if (key === "\x1b[A" || key === "k")
+        else if (key === "\x1b[A" || key === "\x1bOA" || key === "k")
             move(-1);
         else if (key === "\x1b[6~")
             move(10);
         else if (key === "\x1b[5~")
             move(-10);
         else if (key === "g") {
-            const o = viewOrder(data, view);
-            selectedId = o[0];
+            const ls = viewLines(data, view);
+            jumpToRow(Math.max(0, ls.findIndex((l) => l.nodeId)));
         }
         else if (key === "G") {
-            const o = viewOrder(data, view);
-            selectedId = o[o.length - 1];
+            const ls = viewLines(data, view);
+            for (let i = ls.length - 1; i >= 0; i--)
+                if (ls[i]?.nodeId) {
+                    jumpToRow(i);
+                    break;
+                }
         }
+        else if (key === "/") {
+            mode = "search";
+            promptText = "";
+        }
+        else if (key === "n" && searchTerm)
+            findNext(searchTerm, selRow);
         else
             return;
         draw();
+    };
+    input.on("data", (chunk) => {
+        // Split batched input (key repeat, SSH) into single keys / sequences.
+        const tokens = chunk.match(/\x1b\[[0-9;<>]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|./gs) ?? [chunk];
+        for (const t of tokens)
+            handleKey(t);
     });
 }
 function loadChecked(path, json) {
@@ -1309,6 +1491,10 @@ function main(argv) {
         console.log(HELP);
         return 0;
     }
+    if (args.completions) {
+        console.log(completions(args.completions));
+        return 0;
+    }
     if (args.diff) {
         const a = loadChecked(args.diff[0], args.json);
         if (!a)
@@ -1317,7 +1503,7 @@ function main(argv) {
         if (!b)
             return 1;
         console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
-        return 0;
+        return args.exitCode && !diffIsEmpty(diffData(a, b)) ? 1 : 0;
     }
     if (!args.file) {
         console.log(HELP);

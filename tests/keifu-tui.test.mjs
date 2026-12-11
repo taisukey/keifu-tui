@@ -14,8 +14,8 @@ test("tree starts at the root and nests children with qty", () => {
   const out = renderTree(data);
   assert.match(out, /^Project/m);
   assert.match(out, /Engine assembly/);
-  assert.match(out, /Bolt M6 ×4/);
-  assert.match(out, /Circlip ×2/);
+  assert.match(out, /Bolt M6 \[BLT-M6\] ×4/);
+  assert.match(out, /Circlip \[CLIP\] ×2/);
 });
 
 test("list groups by group", () => {
@@ -294,4 +294,71 @@ test("loadData rejects malformed node and edge entries by index", () => {
   writeFileSync(tmp, JSON.stringify({ nodes: [{ id: "a", label: "A" }], edges: [{ from: "a" }] }));
   assert.throws(() => loadData(tmp), /edges\[0\]/);
   unlinkSync(tmp);
+});
+
+import { viewLines, treeLines, whereUsed, qtyRollup, completions, charWidth, strWidth as sw2 } from "../dist/keifu-tui.js";
+
+test("same-label nodes keep distinct ids on their lines", () => {
+  const d = { nodes: [{ id: "a", label: "Bolt" }, { id: "b", label: "Bolt" }, { id: "c", label: "Bolt M6" }],
+              edges: [{ from: "a", to: "c" }] };
+  for (const v of ["list", "graph"]) {
+    const ids = viewLines(d, v).filter((l) => l.nodeId).map((l) => l.nodeId);
+    assert.deepEqual(ids.sort(), ["a", "b", "c"]);
+  }
+});
+
+test("shared-part DAG tree stays linear with reference lines", () => {
+  const nodes = [{ id: "n0", label: "n0" }];
+  const edges = [];
+  for (let i = 1; i < 40; i++) {
+    nodes.push({ id: `n${i}`, label: `n${i}` });
+    edges.push({ from: `n${i - 1}`, to: `n${i}` });
+    if (i > 1) edges.push({ from: `n${i - 2}`, to: `n${i}` });
+  }
+  const lines = treeLines({ nodes, edges });
+  assert.ok(lines.length < 120, `lines=${lines.length}`);
+  assert.ok(lines.some((l) => l.text.includes("(shown above)")));
+});
+
+test("stats and validate survive deep lineages", () => {
+  const nodes = [], edges = [];
+  for (let i = 0; i < 20000; i++) {
+    nodes.push({ id: `n${i}`, label: `n${i}` });
+    if (i) edges.push({ from: `n${i - 1}`, to: `n${i}` });
+  }
+  const d = { nodes, edges };
+  assert.equal(stats(d).maxDepth, 19999);
+  assert.deepEqual(validate(d), []);
+});
+
+test("where-used and qty roll-up", () => {
+  assert.deepEqual(whereUsed(data, "clip").map((u) => u.id).sort(), ["crk", "pst"]);
+  const roll = Object.fromEntries(qtyRollup(data, "eng").map((r) => [r.id, r.qty]));
+  assert.equal(roll.clip, 4);
+  assert.equal(roll.blt, 4);
+});
+
+test("diff sees meta.note changes and parallel edges", () => {
+  const a = { nodes: [{ id: "x", label: "X", meta: { note: "old" } }, { id: "y", label: "Y" }],
+              edges: [{ from: "x", to: "y", qty: 1 }, { from: "x", to: "y", qty: 2 }] };
+  const b = { nodes: [{ id: "x", label: "X", meta: { note: "new" } }, { id: "y", label: "Y" }],
+              edges: [{ from: "x", to: "y", qty: 1 }, { from: "x", to: "y", qty: 3 }] };
+  const d = diffData(a, b);
+  assert.equal(d.changed.nodes[0].fields["meta.note"][1], "new");
+  assert.equal(d.changed.edges.length, 1);
+  assert.equal(d.changed.edges[0].fields.qty[1], 3);
+});
+
+test("completions and character widths", () => {
+  assert.match(completions("bash"), /complete -F _keifu_tui/);
+  assert.match(completions("zsh"), /#compdef keifu-tui/);
+  assert.match(completions("fish"), /complete -c keifu-tui/);
+  assert.equal(sw2("が"), 2); // NFD ga
+  assert.equal(charWidth(0x2705), 2); // ✅
+  assert.equal(charWidth(0x2b50), 2); // ⭐
+});
+
+test("narrow frame is single pane", () => {
+  const frame = renderFrame(data, "tree", "proj", 32, 20);
+  for (const line of frame.split("\n")) assert.ok(sw2(line) <= 32, line);
 });

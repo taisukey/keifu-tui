@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 13.5 KB です。
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 16.7 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
@@ -60,9 +60,10 @@ cat data.json | keifu-tui - --print       # - は標準入力
 ```
 
 `--query` はエージェント向けの道具面です。文法への読み取り専用の質問で、
-動詞は人が聞く形の8つ——`ancestors <id>`（何に依存するか）／
+動詞は人が聞く形の10個——`ancestors <id>`（何に依存するか）／
 `descendants <id>`（何がぶら下がるか）／`path <id> <id>`（どう繋がるか）／
-`node <id>`（素性）／`search <語>`（探す）／`roots`／`leaves`／`stats`。
+`node <id>`（素性）／`search <語>`（探す）／`roots`／`leaves`／`stats`／
+`where-used <id>`（どこで使われているか）／`qty <id>`（1個に何個要るか）。
 答えには根拠（深さと辿った辺）が付き、`--json` は `--print` の出力にも効きます。
 状態は JSON ファイルそのものなので、エージェントは画面を運転せず系譜に質問します。
 
@@ -71,7 +72,8 @@ cat data.json | keifu-tui - --print       # - は標準入力
 名指しで報告して何も描きません。データの自動修復はしません。
 `NO_COLOR` で色を切り、`TERM=dumb` では素のテキスト出力に退避します。
 終了コードは 0 正常／1 データ・質問のエラー／2 使い方のエラー
-（`--diff` は比較が実行できれば差分の有無によらず 0）。
+（`--diff` は比較が実行できれば差分の有無によらず 0、`--exit-code` で差分ありの時 1）。
+シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 
@@ -123,7 +125,7 @@ JS の可視化ライブラリの多くは、Web の内側で描く口を増や�
 
 ```sh
 npm install
-npm test        # tsc でビルドしてから node --test（テスト32件）
+npm test        # tsc でビルドしてから node --test（テスト39件）
 npm run build
 ```
 

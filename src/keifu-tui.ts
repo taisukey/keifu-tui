@@ -70,81 +70,95 @@ function edgeSuffix(e: KeifuEdge): string {
 
 // ---------- views (pure string builders, testable) ----------
 
-export function renderTree(data: KeifuData): string {
+export interface FrameLine { text: string; nodeId?: string; depth?: number }
+
+/** Tree lines. A shared node (several parents) is expanded once; later
+ *  occurrences are reference lines, so a shared-part DAG stays linear
+ *  instead of expanding every path. */
+export function treeLines(data: KeifuData): FrameLine[] {
   const { byId, children, parents } = index(data);
   const roots = data.nodes.filter((n) => !(parents.get(n.id)?.length));
-  const lines: string[] = [];
-  const walk = (node: KeifuNode, prefix: string, isLast: boolean, isRoot: boolean, path: Set<string>) => {
-    lines.push(isRoot ? label(node) : `${prefix}${isLast ? "└─ " : "├─ "}${label(node)}`);
-    if (path.has(node.id)) { lines.push(`${prefix}${isLast ? "   " : "│  "}↩ (cycle)`); return; }
-    const nextPath = new Set(path).add(node.id);
+  const out: FrameLine[] = [];
+  const expanded = new Set<string>();
+  type Item = { node: KeifuNode; prefix: string; isLast: boolean; isRoot: boolean; suffix: string; depth: number };
+  const stack: Item[] = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
+  while (stack.length) {
+    const { node, prefix, isLast, isRoot, suffix, depth } = stack.pop()!;
+    const head = isRoot ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`;
     const kids = children.get(node.id) ?? [];
+    if (expanded.has(node.id)) {
+      out.push({ text: `${head}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth });
+      continue;
+    }
+    expanded.add(node.id);
+    out.push({ text: `${head}${label(node)}${suffix}`, nodeId: node.id, depth });
+    const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
+    const items: Item[] = [];
     kids.forEach((e, i) => {
-      const child = byId.get(e.to);
-      if (!child) return;
-      const last = i === kids.length - 1;
-      const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
-      // edge suffix is shown on the child's line
-      const saved = child.label;
-      const walkChild = { ...child, label: `${saved}${edgeSuffix(e)}` } as KeifuNode;
-      // meta.code belongs to the child; the spread keeps it
-      walk(walkChild, childPrefix, last, false, nextPath);
+      const c = byId.get(e.to); if (!c) return;
+      items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: edgeSuffix(e), depth: depth + 1 });
     });
-  };
-  for (const r of roots) walk(r, "", true, true, new Set());
-  if (!roots.length && data.nodes.length) lines.push("(no root nodes — every node has a parent; check for a cycle)");
-  return lines.join("\n");
+    stack.push(...items.reverse());
+  }
+  if (!roots.length && data.nodes.length)
+    out.push({ text: "(no root nodes — every node has a parent; check for a cycle)" });
+  return out;
 }
 
-export function renderList(data: KeifuData): string {
+export function listLines(data: KeifuData): FrameLine[] {
   const { children, parents } = index(data);
   const groups = new Map<string, KeifuNode[]>();
   for (const n of data.nodes) {
     const g = n.group ?? n.kind ?? "(ungrouped)";
     (groups.get(g) ?? groups.set(g, []).get(g)!).push(n);
   }
-  const lines: string[] = [];
+  const lines: FrameLine[] = [];
   for (const [g, nodes] of [...groups.entries()].sort()) {
-    lines.push(`## ${g}`);
+    lines.push({ text: `## ${g}` });
     for (const n of nodes) {
       const out = children.get(n.id)?.length ?? 0;
       const into = parents.get(n.id)?.length ?? 0;
       const role = n.meta?.role ? ` — ${n.meta.role}` : "";
-      lines.push(`  • ${label(n)}${role}  (in ${into} / out ${out})`);
+      lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})`, nodeId: n.id });
     }
   }
-  return lines.join("\n");
+  return lines;
 }
 
-export function renderTimeline(data: KeifuData): string {
+export function timelineLines(data: KeifuData): FrameLine[] {
   const days = new Set<number>();
   for (const n of data.nodes) if (n.day != null) days.add(n.day);
   for (const e of data.events ?? []) days.add(e.day);
-  if (!days.size) return "(no day data — nodes and events carry no `day`)";
-  const lines: string[] = [];
+  if (!days.size) return [{ text: "(no day data — nodes and events carry no `day`)" }];
+  const lines: FrameLine[] = [];
   for (const d of [...days].sort((a, b) => a - b)) {
     const date = data.dates?.[d] ? ` ${data.dates[d]}` : "";
-    lines.push(`Day ${d}${date}`);
-    for (const ev of (data.events ?? []).filter((e) => e.day === d)) lines.push(`  ★ ${ev.text}`);
-    for (const n of data.nodes.filter((n) => n.day === d)) lines.push(`  • ${label(n)}`);
+    lines.push({ text: `Day ${d}${date}` });
+    for (const ev of (data.events ?? []).filter((e) => e.day === d)) lines.push({ text: `  ★ ${ev.text}` });
+    for (const n of data.nodes.filter((n) => n.day === d)) lines.push({ text: `  • ${label(n)}`, nodeId: n.id });
   }
-  return lines.join("\n");
+  return lines;
 }
 
-export function renderGraph(data: KeifuData): string {
+export function graphLines(data: KeifuData): FrameLine[] {
   const { byId, children, parents } = index(data);
   const name = (id: string) => byId.get(id)?.label ?? id;
-  const lines: string[] = [];
+  const lines: FrameLine[] = [];
   for (const n of data.nodes) {
     const kids = (children.get(n.id) ?? []).map((e) => `${name(e.to)}${edgeSuffix(e)}`);
     const pars = (parents.get(n.id) ?? []).map((e) => name(e.from));
-    lines.push(label(n));
-    if (pars.length) lines.push(`  ← ${pars.join(", ")}`);
-    if (kids.length) lines.push(`  → ${kids.join(", ")}`);
-    if (!pars.length && !kids.length) lines.push(`  (isolated)`);
+    lines.push({ text: label(n), nodeId: n.id });
+    if (pars.length) lines.push({ text: `  ← ${pars.join(", ")}` });
+    if (kids.length) lines.push({ text: `  → ${kids.join(", ")}` });
+    if (!pars.length && !kids.length) lines.push({ text: `  (isolated)` });
   }
-  return lines.join("\n");
+  return lines;
 }
+
+export function renderTree(data: KeifuData): string { return treeLines(data).map((l) => l.text).join("\n"); }
+export function renderList(data: KeifuData): string { return listLines(data).map((l) => l.text).join("\n"); }
+export function renderTimeline(data: KeifuData): string { return timelineLines(data).map((l) => l.text).join("\n"); }
+export function renderGraph(data: KeifuData): string { return graphLines(data).map((l) => l.text).join("\n"); }
 
 export function render(data: KeifuData, view: View): string {
   switch (view) {
@@ -173,49 +187,14 @@ export function detail(data: KeifuData, node: KeifuNode): string {
 
 // ---------- TUI frame (paned, OpenCode-style layout) ----------
 
-export interface FrameLine { text: string; nodeId?: string }
-
 /** View body as lines, each node line carrying its node id for selection. */
 export function viewLines(data: KeifuData, view: View): FrameLine[] {
-  if (view === "tree") {
-    // Rebuild the tree walk with ids attached.
-    const { byId, children, parents } = index(data);
-    const out: FrameLine[] = [];
-    const walk = (node: KeifuNode, prefix: string, isLast: boolean, isRoot: boolean, path: Set<string>, suffix: string) => {
-      out.push({ text: isRoot ? `${label(node)}${suffix}` : `${prefix}${isLast ? "└─ " : "├─ "}${label(node)}${suffix}`, nodeId: node.id });
-      if (path.has(node.id)) { out.push({ text: `${prefix}${isLast ? "   " : "│  "}↩ (cycle)` }); return; }
-      const next = new Set(path).add(node.id);
-      const kids = children.get(node.id) ?? [];
-      kids.forEach((e, i) => {
-        const c = byId.get(e.to); if (!c) return;
-        walk(c, isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`, i === kids.length - 1, false, next, edgeSuffix(e));
-      });
-    };
-    for (const r of data.nodes.filter((n) => !(parents.get(n.id)?.length))) walk(r, "", true, true, new Set(), "");
-    return out.length ? out : data.nodes.map((n) => ({ text: label(n), nodeId: n.id }));
+  switch (view) {
+    case "tree": { const ls = treeLines(data); return ls.length ? ls : data.nodes.map((n) => ({ text: label(n), nodeId: n.id })); }
+    case "list": return listLines(data);
+    case "timeline": return timelineLines(data);
+    case "graph": return graphLines(data);
   }
-  if (view === "list") {
-    const lines: FrameLine[] = [];
-    let group = "";
-    for (const line of renderList(data).split("\n")) {
-      if (line.startsWith("## ")) { group = line; lines.push({ text: line }); continue; }
-      const m = line.trim();
-      const node = data.nodes.find((n) => m.startsWith("• " + n.label));
-      lines.push({ text: line, nodeId: node?.id });
-    }
-    void group;
-    return lines;
-  }
-  if (view === "timeline") {
-    return renderTimeline(data).split("\n").map((line) => {
-      const node = data.nodes.find((n) => line.trim().startsWith("• " + n.label));
-      return { text: line, nodeId: node?.id };
-    });
-  }
-  return renderGraph(data).split("\n").map((line) => {
-    const node = data.nodes.find((n) => line === label(n));
-    return { text: line, nodeId: node?.id };
-  });
 }
 
 /** Node ids in the order the current view presents them (selection order). */
@@ -229,7 +208,7 @@ export function viewOrder(data: KeifuData, view: View): string[] {
 export function charWidth(cp: number): number {
   if (cp === 0) return 0;
   if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0;
-  if (cp >= 0x300 && cp <= 0x36f) return 0; // combining diacritics
+  if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a) return 0; // combining marks (incl. NFD kana voicing)
   if (
     (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
     (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals … Yi
@@ -238,7 +217,7 @@ export function charWidth(cp: number): number {
     (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK compatibility forms
     (cp >= 0xff00 && cp <= 0xff60) || // fullwidth forms
     (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f300 && cp <= 0x1faff) || // emoji blocks
+    (cp >= 0x1f300 && cp <= 0x1faff) || cp === 0x2705 || cp === 0x2b50 || // emoji blocks + ✅ ⭐
     (cp >= 0x20000 && cp <= 0x3fffd) // CJK extension planes
   ) return 2;
   return 1;
@@ -274,33 +253,34 @@ function wrap(s: string, w: number): string[] {
 
 export interface Frame { header: string; top: string; rows: { left: string; right: string; selected: boolean }[]; bottom: string; footer: string }
 
-export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30): Frame {
-  const w = Math.max(40, width);
-  const leftW = Math.floor((w - 3) * 0.58);
-  const rightW = w - 3 - leftW;
+export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30, selectedRow?: number): Frame {
+  const w = Math.max(24, width);
+  const narrow = w < 56;
+  const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
+  const rightW = narrow ? 0 : w - 3 - leftW;
   const bodyH = Math.max(3, height - 5);
   const lines = viewLines(data, view);
   const order = viewOrder(data, view);
-  const selIdx = Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
+  const selIdx = selectedRow !== undefined && lines[selectedRow]?.nodeId ? selectedRow : Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
   let start = 0;
   if (selIdx >= bodyH) start = selIdx - bodyH + 1;
   const visible = lines.slice(start, start + bodyH);
   const node = data.nodes.find((n) => n.id === selectedId) ?? data.nodes[0];
-  const detailLines = node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
+  const detailLines = !narrow && node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
   const tabs = VIEWS.map((v) => (v === view ? `[${v}]` : ` ${v} `)).join(" ");
   const counts = `${data.nodes.length} nodes / ${data.edges.length} edges`;
   const header = fit(` ●─◉  ${tabs}`, w - visLen(counts) - 1) + " " + counts;
   const top = `┌ ${fit(view + " ", leftW - 2)}┬ ${fit("detail ", rightW - 2)}┐`.slice(0, w);
-  const topBuilt = "┌" + "─".repeat(leftW) + "┬" + "─".repeat(rightW) + "┐";
+  const topBuilt = narrow ? "┌" + "─".repeat(leftW) + "┐" : "┌" + "─".repeat(leftW) + "┬" + "─".repeat(rightW) + "┐";
   void top;
   const rows = Array.from({ length: bodyH }, (_, i) => {
     const l = visible[i];
     const r = detailLines[i] ?? "";
-    return { left: fit(l ? " " + l.text : "", leftW), right: fit(r ? " " + r : "", rightW), selected: !!l && !!selectedId && l.nodeId === selectedId };
+    return { left: fit(l ? " " + l.text : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId };
   });
-  const bottom = "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
+  const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
   const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
-  const footer = fit(` ↑↓/jk move · Tab view · 1-4 direct · g/G top/bottom · q quit`, w - visLen(pos) - 1) + " " + pos;
+  const footer = fit(` ↑↓/jk move · Tab view · 1-4 · / search · g/G · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
   return { header, top: topBuilt, rows, bottom, footer };
 }
 
@@ -308,7 +288,7 @@ export function buildFrame(data: KeifuData, view: View, selectedId: string | und
 /** The full screen with the menu open, as plain text (no escape codes). */
 export function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width = 100, height = 30): string {
   const f = buildFrame(data, view, selectedId, width, height);
-  const lines = [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer];
+  const lines = [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer];
   const leftW = Math.floor((Math.max(40, width) - 3) * 0.58);
   const padded = menuLines(cursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
   return overlayLines(lines, padded, 1, 1).join("\n");
@@ -317,7 +297,7 @@ export function renderMenuFrame(data: KeifuData, view: View, selectedId: string 
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
 export function renderFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30): string {
   const f = buildFrame(data, view, selectedId, width, height);
-  return [f.header, f.top, ...f.rows.map((r) => `│${r.left}│${r.right}│`), f.bottom, f.footer].join("\n");
+  return [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer].join("\n");
 }
 
 // ---------- splash (experiment 4: startup logo animation) ----------
@@ -353,6 +333,43 @@ export function splashFrame(step: number, width = 96, height = 26): string[] {
   ];
 }
 
+/** Shell completion script (bash / zsh / fish), printed by --completions. */
+export function completions(shell: string): string {
+  const flags = "--print --json --no-splash --view --query --diff --exit-code --completions --help";
+  const verbs = QUERY_VERBS.join(" ");
+  if (shell === "bash") return [
+    "_keifu_tui() {",
+    "  local cur prev; cur=${COMP_WORDS[COMP_CWORD]}; prev=${COMP_WORDS[COMP_CWORD-1]}",
+    `  case $prev in --view) COMPREPLY=($(compgen -W "tree list timeline graph" -- $cur));;`,
+    `    --query) COMPREPLY=($(compgen -W "${verbs}" -- $cur));;`,
+    `    --completions) COMPREPLY=($(compgen -W "bash zsh fish" -- $cur));;`,
+    `    *) COMPREPLY=($(compgen -W "${flags}" -- $cur) $(compgen -f -X '!*.json' -- $cur));; esac`,
+    "}",
+    "complete -F _keifu_tui keifu-tui",
+  ].join("\n");
+  if (shell === "zsh") return [
+    "#compdef keifu-tui",
+    "_arguments \\",
+    "  '--print[plain text output]' '--json[JSON output]' '--no-splash[skip splash]' \\",
+    "  '--view[view]:view:(tree list timeline graph)' \\",
+    "  '--query[query verb]:verb:(" + verbs + ")' \\",
+    "  '--diff[compare two files]:a:_files -g *.json' '--exit-code[diff exits 1 on differences]' \\",
+    "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' \\",
+    "  '*:data file:_files -g *.json'",
+  ].join("\n");
+  return [
+    "complete -c keifu-tui -l print -d 'plain text output'",
+    "complete -c keifu-tui -l json -d 'JSON output'",
+    "complete -c keifu-tui -l no-splash -d 'skip splash'",
+    "complete -c keifu-tui -l view -xa 'tree list timeline graph'",
+    `complete -c keifu-tui -l query -xa '${verbs}'`,
+    "complete -c keifu-tui -l diff -rF",
+    "complete -c keifu-tui -l exit-code -d 'diff exits 1 on differences'",
+    "complete -c keifu-tui -l completions -xa 'bash zsh fish'",
+    "complete -c keifu-tui -l help",
+  ].join("\n");
+}
+
 // ---------- CLI ----------
 
 
@@ -360,9 +377,9 @@ export function splashFrame(step: number, width = 96, height = 26): string[] {
 // Read-only questions over the grammar. The state is the JSON file itself,
 // so agents ask the lineage instead of driving the screen. Eight verbs,
 // named as the questions a person would ask; no query language.
-export const QUERY_VERBS = ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats"] as const;
+export const QUERY_VERBS = ["ancestors", "descendants", "path", "node", "search", "roots", "leaves", "stats", "where-used", "qty"] as const;
 export type QueryVerb = (typeof QUERY_VERBS)[number];
-const QUERY_ARITY: Record<QueryVerb, number> = { ancestors: 1, descendants: 1, path: 2, node: 1, search: 1, roots: 0, leaves: 0, stats: 0 };
+const QUERY_ARITY: Record<QueryVerb, number> = { ancestors: 1, descendants: 1, path: 2, node: 1, search: 1, roots: 0, leaves: 0, stats: 0, "where-used": 1, qty: 1 };
 
 export interface QueryHit { id: string; label: string; depth: number; via: { from: string; to: string }[] }
 
@@ -412,6 +429,36 @@ function walk(data: KeifuData, id: string, up: boolean): QueryHit[] {
   return [...hits.values()].sort((a, b) => a.depth - b.depth || a.id.localeCompare(b.id));
 }
 
+/** Direct parents with the edge that uses this node (where-used). */
+export function whereUsed(data: KeifuData, id: string): { id: string; label: string; qty?: number }[] {
+  requireNode(data, id);
+  const { byId, parents } = index(data);
+  return (parents.get(id) ?? []).map((e) => ({
+    id: e.from, label: byId.get(e.from)?.label ?? e.from, ...(e.qty !== undefined ? { qty: e.qty } : {}),
+  }));
+}
+
+/** Quantity roll-up: how many of each descendant one unit of `id` needs,
+ *  multiplying edge qty along every path and summing across paths. */
+export function qtyRollup(data: KeifuData, id: string): { id: string; label: string; qty: number }[] {
+  requireNode(data, id);
+  const { byId, children } = index(data);
+  const totals = new Map<string, number>();
+  const stack: { id: string; mult: number }[] = [{ id, mult: 1 }];
+  let guard = 0;
+  while (stack.length && guard++ < 1000000) {
+    const cur = stack.pop()!;
+    for (const e of children.get(cur.id) ?? []) {
+      const q = cur.mult * (e.qty ?? 1);
+      totals.set(e.to, (totals.get(e.to) ?? 0) + q);
+      stack.push({ id: e.to, mult: q });
+    }
+  }
+  return [...totals.entries()]
+    .map(([nid, qty]) => ({ id: nid, label: byId.get(nid)?.label ?? nid, qty }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export function ancestors(data: KeifuData, id: string): QueryHit[] { return walk(data, id, true); }
 /** Everything that hangs below `id` (edges walked downward). */
@@ -448,20 +495,23 @@ export function findPath(data: KeifuData, a: string, b: string): PathResult {
     return undefined;
   };
   const countPaths = (from: string, to: string, cap: number): number => {
-    let count = 0;
-    const seen = new Set<string>([from]);
-    const dfs = (cur: string) => {
-      if (count > cap) return;
-      if (cur === to) { count++; return; }
+    // Memoised DP over the DAG (data is validated acyclic before queries);
+    // counting simple paths by enumeration is exponential in depth.
+    const memo = new Map<string, number>();
+    const count = (cur: string): number => {
+      if (cur === to) return 1;
+      const hit = memo.get(cur);
+      if (hit !== undefined) return hit;
+      memo.set(cur, 0); // cycle guard
+      let total = 0;
       for (const e of children.get(cur) ?? []) {
-        if (seen.has(e.to)) continue;
-        seen.add(e.to);
-        dfs(e.to);
-        seen.delete(e.to);
+        total += count(e.to);
+        if (total > cap) { total = cap + 1; break; }
       }
+      memo.set(cur, total);
+      return total;
     };
-    dfs(from);
-    return count;
+    return count(from);
   };
   let path = bfs(a, b);
   let dir: [string, string] = [a, b];
@@ -490,10 +540,24 @@ export function leaves(data: KeifuData): KeifuNode[] {
 export interface Stats { nodes: number; edges: number; roots: number; leaves: number; maxDepth: number; multiParent: number }
 
 export function stats(data: KeifuData): Stats {
-  const { parents } = index(data);
+  const { children, parents } = index(data);
+  // Longest downward chain via Kahn topological order: one linear pass.
+  const indeg = new Map<string, number>();
+  const ids = new Set(data.nodes.map((n) => n.id));
+  for (const n of data.nodes) indeg.set(n.id, (parents.get(n.id) ?? []).filter((e) => ids.has(e.from)).length);
+  const depth = new Map<string, number>();
+  const queue = data.nodes.filter((n) => (indeg.get(n.id) ?? 0) === 0).map((n) => n.id);
+  for (const id of queue) depth.set(id, 0);
   let maxDepth = 0;
-  for (const n of data.nodes) {
-    for (const h of ancestors(data, n.id)) maxDepth = Math.max(maxDepth, h.depth);
+  for (let qi = 0; qi < queue.length; qi++) {
+    const cur = queue[qi]!;
+    const d = depth.get(cur) ?? 0;
+    maxDepth = Math.max(maxDepth, d);
+    for (const e of children.get(cur) ?? []) {
+      depth.set(e.to, Math.max(depth.get(e.to) ?? 0, d + 1));
+      indeg.set(e.to, (indeg.get(e.to) ?? 0) - 1);
+      if (indeg.get(e.to) === 0) queue.push(e.to);
+    }
   }
   return {
     nodes: data.nodes.length,
@@ -575,6 +639,22 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
       if (json) return JSON.stringify({ query: verb, count: found.length, results: found.map(brief) }, null, 1);
       return [...nodeLines(found, width), `${found.length} ${verb}`].join("\n");
     }
+    case "where-used": {
+      const id = args[0]!;
+      const used = whereUsed(data, id);
+      if (json) return JSON.stringify({ query: verb, id, count: used.length, results: used }, null, 1);
+      const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
+      return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
+        `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
+    }
+    case "qty": {
+      const id = args[0]!;
+      const roll = qtyRollup(data, id);
+      if (json) return JSON.stringify({ query: verb, id, count: roll.length, results: roll }, null, 1);
+      const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}`, width).trimEnd());
+      if (roll.length > HUMAN_CAP) lines.push(`  … and ${roll.length - HUMAN_CAP} more (all with --json)`);
+      return [fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(), ...lines].join("\n");
+    }
     case "stats": {
       const st = stats(data);
       if (json) return JSON.stringify({ query: "stats", ...st }, null, 1);
@@ -603,28 +683,41 @@ export function validate(data: KeifuData): Problem[] {
     const mf = !ids.has(e.from), mt = !ids.has(e.to);
     if (mf || mt) problems.push({ kind: "dangling-edge", from: e.from, to: e.to, missing: mf && mt ? "both" : mf ? "from" : "to" });
   }
-  // Cycles: DFS with colours; report each back-edge cycle once, with its path.
+  // Cycles: iterative DFS with colours (deep lineages must not overflow
+  // the call stack); report each back-edge cycle once, with its path.
   const { children } = index(data);
   const state = new Map<string, 1 | 2>(); // 1 = on stack, 2 = done
-  const stack: string[] = [];
   const seenCycle = new Set<string>();
-  const visit = (id: string): void => {
-    state.set(id, 1); stack.push(id);
-    for (const e of children.get(id) ?? []) {
+  let cycleCount = 0;
+  for (const start of data.nodes) {
+    if (state.get(start.id) !== undefined) continue;
+    const stack: { id: string; next: number }[] = [{ id: start.id, next: 0 }];
+    const path: string[] = [start.id];
+    state.set(start.id, 1);
+    while (stack.length) {
+      const frame = stack[stack.length - 1]!;
+      const kids = children.get(frame.id) ?? [];
+      if (frame.next >= kids.length) {
+        stack.pop(); path.pop(); state.set(frame.id, 2);
+        continue;
+      }
+      const e = kids[frame.next++]!;
       if (!ids.has(e.to)) continue;
-      const s = state.get(e.to);
-      if (s === 1) {
-        const path = [...stack.slice(stack.indexOf(e.to)), e.to];
-        const key = [...new Set(path)].sort().join("\0");
-        if (!seenCycle.has(key) && problems.filter((p) => p.kind === "cycle").length < 10) {
-          seenCycle.add(key);
-          problems.push({ kind: "cycle", path });
+      const st = state.get(e.to);
+      if (st === 1) {
+        const cyc = [...path.slice(path.indexOf(e.to)), e.to];
+        const key = [...new Set(cyc)].sort().join("\0");
+        if (!seenCycle.has(key) && cycleCount < 10) {
+          seenCycle.add(key); cycleCount++;
+          problems.push({ kind: "cycle", path: cyc });
         }
-      } else if (s === undefined) visit(e.to);
+      } else if (st === undefined) {
+        state.set(e.to, 1);
+        stack.push({ id: e.to, next: 0 });
+        path.push(e.to);
+      }
     }
-    stack.pop(); state.set(id, 2);
-  };
-  for (const n of data.nodes) if (state.get(n.id) === undefined) visit(n.id);
+  }
   return problems;
 }
 
@@ -650,14 +743,13 @@ export interface Diff {
 }
 
 const NODE_FIELDS = ["label", "kind", "group", "day", "superseded"] as const;
+const META_FIELDS = ["code", "note", "role"] as const;
 const EDGE_FIELDS = ["qty", "label", "type", "day"] as const;
 const edgeKey = (e: KeifuEdge) => `${e.from}\0${e.to}`;
 
 export function diffData(a: KeifuData, b: KeifuData): Diff {
   const aNodes = new Map(a.nodes.map((n) => [n.id, n]));
   const bNodes = new Map(b.nodes.map((n) => [n.id, n]));
-  const aEdges = new Map(a.edges.map((e) => [edgeKey(e), e]));
-  const bEdges = new Map(b.edges.map((e) => [edgeKey(e), e]));
   const diff: Diff = { added: { nodes: [], edges: [] }, removed: { nodes: [], edges: [] }, changed: { nodes: [], edges: [] } };
   for (const n of b.nodes) if (!aNodes.has(n.id)) diff.added.nodes.push(n);
   for (const n of a.nodes) {
@@ -665,16 +757,31 @@ export function diffData(a: KeifuData, b: KeifuData): Diff {
     if (!m) { diff.removed.nodes.push(n); continue; }
     const fields: Record<string, [unknown, unknown]> = {};
     for (const f of NODE_FIELDS) if (n[f] !== m[f]) fields[f] = [n[f] ?? null, m[f] ?? null];
-    if ((n.meta?.code ?? null) !== (m.meta?.code ?? null)) fields["meta.code"] = [n.meta?.code ?? null, m.meta?.code ?? null];
+    for (const f of META_FIELDS)
+      if ((n.meta?.[f] ?? null) !== (m.meta?.[f] ?? null)) fields[`meta.${f}`] = [n.meta?.[f] ?? null, m.meta?.[f] ?? null];
     if (Object.keys(fields).length) diff.changed.nodes.push({ id: n.id, fields });
   }
-  for (const e of b.edges) if (!aEdges.has(edgeKey(e))) diff.added.edges.push(e);
-  for (const e of a.edges) {
-    const m = bEdges.get(edgeKey(e));
-    if (!m) { diff.removed.edges.push(e); continue; }
-    const fields: Record<string, [unknown, unknown]> = {};
-    for (const f of EDGE_FIELDS) if (e[f] !== m[f]) fields[f] = [e[f] ?? null, m[f] ?? null];
-    if (Object.keys(fields).length) diff.changed.edges.push({ from: e.from, to: e.to, fields });
+  const groupEdges = (edges: KeifuEdge[]) => {
+    const g = new Map<string, KeifuEdge[]>();
+    for (const e of edges) (g.get(edgeKey(e)) ?? g.set(edgeKey(e), []).get(edgeKey(e))!).push(e);
+    return g;
+  };
+  const aGroups = groupEdges(a.edges), bGroups = groupEdges(b.edges);
+  const sameEdge = (x: KeifuEdge, y: KeifuEdge) => EDGE_FIELDS.every((f) => x[f] === y[f]);
+  for (const key of new Set([...aGroups.keys(), ...bGroups.keys()])) {
+    const as = [...(aGroups.get(key) ?? [])], bs = [...(bGroups.get(key) ?? [])];
+    for (let i = as.length - 1; i >= 0; i--) {
+      const j = bs.findIndex((y) => sameEdge(as[i]!, y));
+      if (j >= 0) { as.splice(i, 1); bs.splice(j, 1); }
+    }
+    while (as.length && bs.length) {
+      const e = as.shift()!, m = bs.shift()!;
+      const fields: Record<string, [unknown, unknown]> = {};
+      for (const f of EDGE_FIELDS) if (e[f] !== m[f]) fields[f] = [e[f] ?? null, m[f] ?? null];
+      if (Object.keys(fields).length) diff.changed.edges.push({ from: e.from, to: e.to, fields });
+    }
+    diff.removed.edges.push(...as);
+    diff.added.edges.push(...bs);
   }
   return diff;
 }
@@ -711,9 +818,9 @@ export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100):
   return lines.join("\n");
 }
 
-interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
+interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; exitCode: boolean; completions?: string; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { view: "tree", print: false, help: false, splash: true, json: false };
+  const args: Args = { view: "tree", print: false, help: false, splash: true, json: false, exitCode: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-h" || a === "--help") args.help = true;
@@ -735,6 +842,12 @@ export function parseArgs(argv: string[]): Args {
       i += 2;
     }
     else if (a === "--no-splash") args.splash = false;
+    else if (a === "--exit-code") args.exitCode = true;
+    else if (a === "--completions") {
+      const shell = argv[++i];
+      if (!shell || !["bash", "zsh", "fish"].includes(shell)) throw new Error("--completions needs bash | zsh | fish");
+      args.completions = shell;
+    }
     else if (a === "--view") {
       const v = argv[++i] as View;
       if (!VIEWS.includes(v)) throw new Error(`unknown view: ${String(v)} (use ${VIEWS.join(" | ")})`);
@@ -756,9 +869,13 @@ Usage:
   keifu-tui <data.json> --query <verb> [args] [--json]
     verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
            search <term> | roots | leaves | stats
+           where-used <id> | qty <id>  (direct users / quantity roll-up)
     --json also shapes --print output. Queries are read-only.
-  keifu-tui --diff <a.json> <b.json> [--json]
+  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code]
     Show added / removed / changed nodes and edges. Read-only.
+    --exit-code makes --diff exit 1 when there are differences.
+  keifu-tui --completions bash|zsh|fish
+    Print a shell completion script.
 
   Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
   NO_COLOR turns colour off; TERM=dumb falls back to plain text.
@@ -772,6 +889,7 @@ Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
   PgUp / PgDn jump 10          g / G      top / bottom
   m / click ●─◉  menu          i          import JSON
+  /           search           n          next match
   s           replay splash    h          help
   q           quit
 
@@ -902,7 +1020,9 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   let data = initialData;
   let view: View = initial;
   let selectedId: string | undefined = viewOrder(data, view)[0];
-  type Mode = "main" | "menu" | "prompt" | "help";
+  let selRow = 0; // selection is a row, not just an id (shared parts repeat)
+  let searchTerm = "";
+  type Mode = "main" | "menu" | "prompt" | "search" | "help";
   let mode: Mode = "main";
   let menuCursor = 0; // index into MENU_ITEMS
   let promptText = "";
@@ -924,15 +1044,15 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
 
   const draw = () => {
     const W = out.columns ?? 100;
-    const f = buildFrame(data, view, selectedId, W, out.rows ?? 30);
+    const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow);
     // Compose PLAIN lines first, overlay second, colour last: splicing a line
     // that already carries escape codes miscounts its display width and the
     // row overflows the terminal (the 0.2.0 menu wrap bug).
     let lines = [f.header, f.top];
-    let selRow = -1;
+    let selScreenRow = -1;
     f.rows.forEach((r, i) => {
-      if (r.selected) selRow = i + 2;
-      lines.push(`│${r.left}│${r.right}│`);
+      if (r.selected) selScreenRow = i + 2;
+      lines.push(r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`);
     });
     lines.push(f.bottom, f.footer);
     if (mode === "menu") {
@@ -942,26 +1062,51 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     }
     if (mode === "help") lines = overlayLines(lines, HELP_LINES, 2, 4);
     if (mode === "prompt") lines[lines.length - 1] = fit(` import JSON path: ${promptText}▮`, W);
+    else if (mode === "search") lines[lines.length - 1] = fit(` /${promptText}▮`, W);
     else if (status) lines[lines.length - 1] = fit(` ${status}`, W);
     if (color) lines[0] = lines[0]!.replace("◉", "\x1b[93m●\x1b[0m");
     if (mode === "menu") {
       const menuRowIdx = menuCursor + 2;
       if (lines[menuRowIdx]) lines[menuRowIdx] = colorRange(lines[menuRowIdx]!, 1, MENU_W);
-    } else if (mode === "main" && selRow >= 0) {
+    } else if (mode === "main" && selScreenRow >= 0) {
       const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
-      lines[selRow] = colorRange(lines[selRow]!, 1, leftW);
+      lines[selScreenRow] = colorRange(lines[selScreenRow]!, 1, leftW);
     }
     out.write("\x1b[H" + lines.join("\n"));
   };
   const move = (d: number) => {
-    const order = viewOrder(data, view);
-    const i = Math.max(0, order.indexOf(selectedId ?? order[0]!));
-    selectedId = order[Math.min(order.length - 1, Math.max(0, i + d))];
+    const lines = viewLines(data, view);
+    const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
+    if (!rows.length) return;
+    const cur = Math.max(0, rows.indexOf(selRow));
+    selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))]!;
+    selectedId = lines[selRow]?.nodeId;
+  };
+  const jumpToRow = (row: number) => {
+    const lines = viewLines(data, view);
+    if (lines[row]?.nodeId) { selRow = row; selectedId = lines[row]!.nodeId; }
+  };
+  const findNext = (term: string, from: number): boolean => {
+    const t = term.toLowerCase();
+    const lines = viewLines(data, view);
+    for (let k = 1; k <= lines.length; k++) {
+      const i = (from + k) % lines.length;
+      const l = lines[i]!;
+      if (l.nodeId && (l.text.toLowerCase().includes(t) || l.nodeId.toLowerCase().includes(t))) {
+        jumpToRow(i);
+        status = `/${term} — ${l.nodeId}`;
+        return true;
+      }
+    }
+    status = `/${term} — no match`;
+    return false;
   };
   const setView = (v: View) => {
     view = v;
-    const order = viewOrder(data, view);
-    if (!selectedId || !order.includes(selectedId)) selectedId = order[0];
+    const lines = viewLines(data, view);
+    const i = lines.findIndex((l) => l.nodeId === selectedId);
+    selRow = i >= 0 ? i : Math.max(0, lines.findIndex((l) => l.nodeId));
+    selectedId = lines[selRow]?.nodeId ?? selectedId;
   };
   let restored = false;
   const restore = () => {
@@ -989,7 +1134,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     const drawSplash = () => {
       const ls = splashFrame(step, out.columns ?? 100, out.rows ?? 30)
         .map((l) => color ? l.replace("◉", "\x1b[93m●\x1b[0m") : l);
-      out.write("\x1b[H" + ls.join("\n"));
+      out.write("\x1b[2J\x1b[H" + ls.join("\n"));
     };
     drawSplash();
     if (splashTimer) clearInterval(splashTimer);
@@ -1029,7 +1174,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   process.stdout.on("resize", () => { if (!splashing) draw(); });
   if (splash) startSplash(); else draw();
 
-  input.on("data", (chunk: string) => {
+  const handleKey = (chunk: string) => {
     // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
     const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
     if (mouse) {
@@ -1052,6 +1197,18 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     if (splashing) { endSplash(); return; }
     status = "";
     const key = chunk;
+    if (mode === "search") {
+      if (key === "\r" || key === "\n") {
+        searchTerm = promptText.trim();
+        mode = "main";
+        if (searchTerm) findNext(searchTerm, selRow - 1);
+        draw(); return;
+      }
+      if (key === "\x1b" || key === "\x03") { mode = "main"; draw(); return; }
+      if (key === "\x7f" || key === "\x08") { promptText = promptText.slice(0, -1); draw(); return; }
+      if (!key.startsWith("\x1b") && key >= " ") { promptText += key; draw(); }
+      return;
+    }
     if (mode === "prompt") {
       if (key === "\r" || key === "\n") {
         const path = promptText.trim();
@@ -1064,7 +1221,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
               status = `not loaded: ${path} has ${problems.length} problem(s) — ${formatProblems(problems, path).split("\n")[1]?.trim() ?? ""}`;
             } else {
               data = next;
-              selectedId = viewOrder(data, view)[0];
+              selectedId = viewOrder(data, view)[0]; selRow = 0;
               status = `loaded: ${path} (${data.nodes.length} nodes)`;
             }
           } catch (e) { status = `cannot load ${path}: ${(e as Error).message}`; }
@@ -1079,8 +1236,8 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     if (mode === "help") { mode = "main"; draw(); return; }
     if (mode === "menu") {
       if (key === "\x1b" || key === "m") { mode = "main"; draw(); return; }
-      if (key === "\x1b[B" || key === "j") { moveMenu(1); draw(); return; }
-      if (key === "\x1b[A" || key === "k") { moveMenu(-1); draw(); return; }
+      if (key === "\x1b[B" || key === "\x1bOB" || key === "j") { moveMenu(1); draw(); return; }
+      if (key === "\x1b[A" || key === "\x1bOA" || key === "k") { moveMenu(-1); draw(); return; }
       if (key === "\r" || key === "\n") { activate(menuCursor); if (!splashing) draw(); return; }
       const hit = MENU_ITEMS.findIndex((m) => !m.separator && m.shortcut === key);
       if (hit >= 0) { menuCursor = hit; activate(hit); if (!splashing) draw(); return; }
@@ -1094,14 +1251,21 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     else if (key === "s") { startSplash(); return; }
     else if (key === "\t") setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]!);
     else if (["1", "2", "3", "4"].includes(key)) setView(VIEWS[Number(key) - 1]!);
-    else if (key === "\x1b[B" || key === "j") move(1);
-    else if (key === "\x1b[A" || key === "k") move(-1);
+    else if (key === "\x1b[B" || key === "\x1bOB" || key === "j") move(1);
+    else if (key === "\x1b[A" || key === "\x1bOA" || key === "k") move(-1);
     else if (key === "\x1b[6~") move(10);
     else if (key === "\x1b[5~") move(-10);
-    else if (key === "g") { const o = viewOrder(data, view); selectedId = o[0]; }
-    else if (key === "G") { const o = viewOrder(data, view); selectedId = o[o.length - 1]; }
+    else if (key === "g") { const ls = viewLines(data, view); jumpToRow(Math.max(0, ls.findIndex((l) => l.nodeId))); }
+    else if (key === "G") { const ls = viewLines(data, view); for (let i = ls.length - 1; i >= 0; i--) if (ls[i]?.nodeId) { jumpToRow(i); break; } }
+    else if (key === "/") { mode = "search"; promptText = ""; }
+    else if (key === "n" && searchTerm) findNext(searchTerm, selRow);
     else return;
     draw();
+  };
+  input.on("data", (chunk: string) => {
+    // Split batched input (key repeat, SSH) into single keys / sequences.
+    const tokens = chunk.match(/\x1b\[[0-9;<>]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|./gs) ?? [chunk];
+    for (const t of tokens) handleKey(t);
   });
 }
 
@@ -1121,13 +1285,14 @@ function main(argv: string[]): number {
   let args: Args;
   try { args = parseArgs(argv); } catch (e) { console.error(`keifu-tui: ${(e as Error).message}`); return 2; }
   if (args.help) { console.log(HELP); return 0; }
+  if (args.completions) { console.log(completions(args.completions)); return 0; }
   if (args.diff) {
     const a = loadChecked(args.diff[0], args.json);
     if (!a) return 1;
     const b = loadChecked(args.diff[1], args.json);
     if (!b) return 1;
     console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
-    return 0;
+    return args.exitCode && !diffIsEmpty(diffData(a, b)) ? 1 : 0;
   }
   if (!args.file) { console.log(HELP); return 2; }
   const data = loadChecked(args.file, args.json);

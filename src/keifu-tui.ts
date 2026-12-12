@@ -828,7 +828,7 @@ export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100):
   return lines.join("\n");
 }
 
-interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; exitCode: boolean; completions?: string; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
+interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; exitCode: boolean; theme?: string; completions?: string; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
 export function parseArgs(argv: string[]): Args {
   const args: Args = { view: "tree", print: false, help: false, splash: true, json: false, exitCode: false };
   for (let i = 0; i < argv.length; i++) {
@@ -852,6 +852,8 @@ export function parseArgs(argv: string[]): Args {
       i += 2;
     }
     else if (a === "--no-splash") args.splash = false;
+    else if (a === "--theme") args.theme = argv[++i];
+    else if (a.startsWith("--theme=")) args.theme = a.slice(8);
     else if (a === "--exit-code") args.exitCode = true;
     else if (a === "--completions") {
       const shell = argv[++i];
@@ -889,6 +891,8 @@ Usage:
 
   Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
   NO_COLOR turns colour off; TERM=dumb falls back to plain text.
+  --theme hc (or KEIFU_THEME=hc) is the one high-contrast theme:
+  white on black, yellow as the only accent. NO_COLOR wins over it.
   Malformed data (duplicate ids, dangling edges, cycles) is reported
   by name and nothing is drawn.
 
@@ -1032,7 +1036,7 @@ export function overlayLines(screen: string[], overlay: string[], top: number, l
 
 // ---------- interactive ----------
 
-function interactive(initialData: KeifuData, initial: View, splash = true, color = true): void {
+function interactive(initialData: KeifuData, initial: View, splash = true, color = true, hc = false): void {
   let data = initialData;
   let view: View = initial;
   let selectedId: string | undefined = viewOrder(data, view)[0];
@@ -1054,7 +1058,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     for (const ch of line) {
       const cw = charWidth(ch.codePointAt(0)!);
       const inR = col >= start && col < start + w;
-      if (inR && !open) { res += color ? "\x1b[48;5;24m\x1b[97m" : "\x1b[7m"; open = true; }
+      if (inR && !open) { res += !color ? "\x1b[7m" : hc ? "\x1b[43m\x1b[30m\x1b[1m" : "\x1b[48;5;24m\x1b[97m"; open = true; }
       if (!inR && open) { res += "\x1b[0m"; open = false; }
       res += ch; col += cw;
     }
@@ -1092,7 +1096,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
       const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
       lines[selScreenRow] = colorRange(lines[selScreenRow]!, 1, leftW);
     }
-    out.write("\x1b[H" + lines.join("\n"));
+    out.write("\x1b[H" + (hc && color ? "\x1b[1m\x1b[97m" : "") + lines.join("\n") + (hc && color ? "\x1b[0m" : ""));
   };
   const move = (d: number) => {
     const lines = viewLines(data, view, treeOpts());
@@ -1348,7 +1352,8 @@ function main(argv: string[]): number {
   }
   const dumb = process.env.TERM === "dumb";
   if (!args.print && !args.json && !dumb && process.stdout.isTTY) {
-    interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined);
+    interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined,
+      (args.theme ?? process.env.KEIFU_THEME) === "hc");
     return 0;
   }
   if (args.json) {

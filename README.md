@@ -71,7 +71,9 @@ JSON file itself, so agents ask the lineage instead of driving the screen.
 and edges (`--json` for the machine-readable form). Malformed data —
 duplicate ids, dangling edges, cycles — is reported by name and nothing
 is drawn; the tool never repairs your data for you. `NO_COLOR` turns
-colour off, `TERM=dumb` falls back to plain text. Exit codes: 0 ok,
+colour off, `TERM=dumb` falls back to plain text. `--theme hc`
+(or `KEIFU_THEME=hc`) is the one high-contrast theme — white on black,
+yellow as the only accent; `NO_COLOR` wins over it. Exit codes: 0 ok,
 1 data or query error, 2 usage error (`--diff` exits 0 when the
 comparison ran, differences or not; `--exit-code` makes it exit 1
 when there are differences). Shell completions: `--completions bash|zsh|fish`.

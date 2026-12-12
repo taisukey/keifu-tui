@@ -43,6 +43,8 @@ test("parseArgs defaults and view validation", () => {
   assert.equal(parseArgs(["x.json"]).view, "tree");
   assert.equal(parseArgs(["x.json", "--view=list"]).view, "list");
   assert.throws(() => parseArgs(["x.json", "--view=nope"]), /unknown view/);
+  assert.equal(parseArgs(["x.json", "--theme", "hc"]).theme, "hc");
+  assert.equal(parseArgs(["x.json", "--theme=hc"]).theme, "hc");
 });
 
 test("TUI frame has panes, tabs, detail and a status bar", () => {

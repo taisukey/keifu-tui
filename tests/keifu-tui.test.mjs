@@ -362,3 +362,14 @@ test("narrow frame is single pane", () => {
   const frame = renderFrame(data, "tree", "proj", 32, 20);
   for (const line of frame.split("\n")) assert.ok(sw2(line) <= 32, line);
 });
+
+test("tree re-root, reverse (where-used) and fold", () => {
+  const sub = treeLines(data, { rootId: "pst" }).map((l) => l.nodeId);
+  assert.deepEqual(sub, ["pst", "clip"]);
+  const up = treeLines(data, { rootId: "clip", reverse: true }).map((l) => l.nodeId);
+  assert.equal(up[0], "clip");
+  assert.ok(up.includes("pst") && up.includes("crk") && up.includes("eng") && up.includes("proj"));
+  const foldedLines = treeLines(data, { folded: new Set(["eng"]) });
+  assert.ok(foldedLines.some((l) => l.text.includes("▸ (3 folded)")));
+  assert.ok(!foldedLines.some((l) => l.nodeId === "pst"));
+});

@@ -73,7 +73,7 @@ cat data.json | keifu-tui - --print       # - は標準入力
 `NO_COLOR` で色を切り、`TERM=dumb` では素のテキスト出力に退避します。
 終了コードは 0 正常／1 データ・質問のエラー／2 使い方のエラー
 （`--diff` は比較が実行できれば差分の有無によらず 0、`--exit-code` で差分ありの時 1）。
-シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。
+シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。`Enter` で選択ノードを根に切り替え（Backspace で戻る）、`u` で上向きの逆引きツリー、`z` で折りたたみ／展開ができます。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 
@@ -125,7 +125,7 @@ JS の可視化ライブラリの多くは、Web の内側で描く口を増や�
 
 ```sh
 npm install
-npm test        # tsc でビルドしてから node --test（テスト39件）
+npm test        # tsc でビルドしてから node --test（テスト40件）
 npm run build
 ```
 

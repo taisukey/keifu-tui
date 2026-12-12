@@ -47,7 +47,12 @@ export interface FrameLine {
 /** Tree lines. A shared node (several parents) is expanded once; later
  *  occurrences are reference lines, so a shared-part DAG stays linear
  *  instead of expanding every path. */
-export declare function treeLines(data: KeifuData): FrameLine[];
+export interface TreeOptions {
+    rootId?: string;
+    reverse?: boolean;
+    folded?: ReadonlySet<string>;
+}
+export declare function treeLines(data: KeifuData, opts?: TreeOptions): FrameLine[];
 export declare function listLines(data: KeifuData): FrameLine[];
 export declare function timelineLines(data: KeifuData): FrameLine[];
 export declare function graphLines(data: KeifuData): FrameLine[];
@@ -58,9 +63,9 @@ export declare function renderGraph(data: KeifuData): string;
 export declare function render(data: KeifuData, view: View): string;
 export declare function detail(data: KeifuData, node: KeifuNode): string;
 /** View body as lines, each node line carrying its node id for selection. */
-export declare function viewLines(data: KeifuData, view: View): FrameLine[];
+export declare function viewLines(data: KeifuData, view: View, opts?: TreeOptions): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
-export declare function viewOrder(data: KeifuData, view: View): string[];
+export declare function viewOrder(data: KeifuData, view: View, opts?: TreeOptions): string[];
 /** Display width of one code point: 2 for East-Asian wide / fullwidth / emoji, 0 for combining & controls, else 1. A small wcwidth, no dependency. */
 export declare function charWidth(cp: number): number;
 export declare function strWidth(s: string): number;
@@ -75,7 +80,7 @@ export interface Frame {
     bottom: string;
     footer: string;
 }
-export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number): Frame;
+export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number, opts?: TreeOptions): Frame;
 /** The full screen with the menu open, as plain text (no escape codes). */
 export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */

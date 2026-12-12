@@ -75,7 +75,9 @@ colour off, `TERM=dumb` falls back to plain text. Exit codes: 0 ok,
 1 data or query error, 2 usage error (`--diff` exits 0 when the
 comparison ran, differences or not; `--exit-code` makes it exit 1
 when there are differences). Shell completions: `--completions bash|zsh|fish`.
-In the TUI, `/` searches and `n` jumps to the next match.
+In the TUI, `/` searches and `n` jumps to the next match; `Enter` re-roots
+the tree at the selection (Backspace returns), `u` shows the where-used
+tree upward, and `z` folds or unfolds a subtree.
 
 The data file is the keifu grammar — the same JSON that `@taisukey/keifu` renders in a browser:
 
@@ -127,7 +129,7 @@ Most JavaScript visualization libraries add renderers inside the web: SVG, Canva
 
 ```sh
 npm install
-npm test        # builds with tsc, then runs node --test (39 tests)
+npm test        # builds with tsc, then runs node --test (40 tests)
 npm run build
 ```
 

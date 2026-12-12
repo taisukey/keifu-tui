@@ -39,32 +39,37 @@ function edgeSuffix(e) {
     const lbl = e.label ? ` — ${e.label}` : "";
     return `${qty}${derive}${lbl}`;
 }
-/** Tree lines. A shared node (several parents) is expanded once; later
- *  occurrences are reference lines, so a shared-part DAG stays linear
- *  instead of expanding every path. */
-export function treeLines(data) {
+export function treeLines(data, opts = {}) {
     const { byId, children, parents } = index(data);
-    const roots = data.nodes.filter((n) => !(parents.get(n.id)?.length));
+    const nextEdges = (id) => (opts.reverse ? parents.get(id) : children.get(id)) ?? [];
+    const nextId = (e) => (opts.reverse ? e.from : e.to);
+    const roots = opts.rootId && byId.has(opts.rootId)
+        ? [byId.get(opts.rootId)]
+        : data.nodes.filter((n) => !(parents.get(n.id)?.length));
     const out = [];
     const expanded = new Set();
     const stack = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
     while (stack.length) {
         const { node, prefix, isLast, isRoot, suffix, depth } = stack.pop();
         const head = isRoot ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`;
-        const kids = children.get(node.id) ?? [];
+        const kids = nextEdges(node.id);
         if (expanded.has(node.id)) {
             out.push({ text: `${head}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth });
             continue;
         }
         expanded.add(node.id);
+        if (opts.folded?.has(node.id) && kids.length) {
+            out.push({ text: `${head}${label(node)}${suffix} ▸ (${kids.length} folded)`, nodeId: node.id, depth });
+            continue;
+        }
         out.push({ text: `${head}${label(node)}${suffix}`, nodeId: node.id, depth });
         const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
         const items = [];
         kids.forEach((e, i) => {
-            const c = byId.get(e.to);
+            const c = byId.get(nextId(e));
             if (!c)
                 return;
-            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: edgeSuffix(e), depth: depth + 1 });
+            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: opts.reverse ? "" : edgeSuffix(e), depth: depth + 1 });
         });
         stack.push(...items.reverse());
     }
@@ -161,10 +166,10 @@ export function detail(data, node) {
 }
 // ---------- TUI frame (paned, OpenCode-style layout) ----------
 /** View body as lines, each node line carrying its node id for selection. */
-export function viewLines(data, view) {
+export function viewLines(data, view, opts = {}) {
     switch (view) {
         case "tree": {
-            const ls = treeLines(data);
+            const ls = treeLines(data, opts);
             return ls.length ? ls : data.nodes.map((n) => ({ text: label(n), nodeId: n.id }));
         }
         case "list": return listLines(data);
@@ -173,9 +178,9 @@ export function viewLines(data, view) {
     }
 }
 /** Node ids in the order the current view presents them (selection order). */
-export function viewOrder(data, view) {
+export function viewOrder(data, view, opts = {}) {
     const seen = [];
-    for (const l of viewLines(data, view))
+    for (const l of viewLines(data, view, opts))
         if (l.nodeId && !seen.includes(l.nodeId))
             seen.push(l.nodeId);
     return seen;
@@ -242,14 +247,14 @@ function wrap(s, w) {
         out.push(cur);
     return out;
 }
-export function buildFrame(data, view, selectedId, width = 100, height = 30, selectedRow) {
+export function buildFrame(data, view, selectedId, width = 100, height = 30, selectedRow, opts = {}) {
     const w = Math.max(24, width);
     const narrow = w < 56;
     const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
     const rightW = narrow ? 0 : w - 3 - leftW;
     const bodyH = Math.max(3, height - 5);
-    const lines = viewLines(data, view);
-    const order = viewOrder(data, view);
+    const lines = viewLines(data, view, opts);
+    const order = viewOrder(data, view, opts);
     const selIdx = selectedRow !== undefined && lines[selectedRow]?.nodeId ? selectedRow : Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
     let start = 0;
     if (selIdx >= bodyH)
@@ -270,7 +275,7 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30, sel
     });
     const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
     const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
-    const footer = fit(` ↑↓/jk move · Tab view · 1-4 · / search · g/G · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
+    const footer = fit(` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
     return { header, top: topBuilt, rows, bottom, footer };
 }
 /** The full screen with the menu open, as plain text (no escape codes). */
@@ -898,6 +903,8 @@ Keys (interactive TUI):
   PgUp / PgDn jump 10          g / G      top / bottom
   m / click ●─◉  menu          i          import JSON
   /           search           n          next match
+  Enter       re-root here     Backspace  back to all roots
+  u           where-used tree  z / Space  fold / unfold
   s           replay splash    h          help
   q           quit
 
@@ -986,6 +993,10 @@ export const HELP_LINES = [
     "│  PgUp / PgDn     jump 10           │",
     "│  g / G           top / bottom      │",
     "│  i               import JSON       │",
+    "│  / search, n     next match        │",
+    "│  Enter / Bksp    re-root / back    │",
+    "│  u               where-used tree   │",
+    "│  z / Space       fold / unfold     │",
     "│  m, click mark   open the menu     │",
     "│  s               replay splash     │",
     "│  wheel           scroll selection  │",
@@ -1038,6 +1049,10 @@ function interactive(initialData, initial, splash = true, color = true) {
     let selectedId = viewOrder(data, view)[0];
     let selRow = 0; // selection is a row, not just an id (shared parts repeat)
     let searchTerm = "";
+    let rootId; // Enter re-roots the tree; Backspace returns
+    let reverse = false; // u: where-used tree (walk parents)
+    const folded = new Set(); // z: fold / unfold
+    const treeOpts = () => ({ rootId, reverse, folded });
     let mode = "main";
     let menuCursor = 0; // index into MENU_ITEMS
     let promptText = "";
@@ -1067,7 +1082,7 @@ function interactive(initialData, initial, splash = true, color = true) {
     };
     const draw = () => {
         const W = out.columns ?? 100;
-        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow);
+        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow, treeOpts());
         // Compose PLAIN lines first, overlay second, colour last: splicing a line
         // that already carries escape codes miscounts its display width and the
         // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -1106,7 +1121,7 @@ function interactive(initialData, initial, splash = true, color = true) {
         out.write("\x1b[H" + lines.join("\n"));
     };
     const move = (d) => {
-        const lines = viewLines(data, view);
+        const lines = viewLines(data, view, treeOpts());
         const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
         if (!rows.length)
             return;
@@ -1115,7 +1130,7 @@ function interactive(initialData, initial, splash = true, color = true) {
         selectedId = lines[selRow]?.nodeId;
     };
     const jumpToRow = (row) => {
-        const lines = viewLines(data, view);
+        const lines = viewLines(data, view, treeOpts());
         if (lines[row]?.nodeId) {
             selRow = row;
             selectedId = lines[row].nodeId;
@@ -1123,7 +1138,7 @@ function interactive(initialData, initial, splash = true, color = true) {
     };
     const findNext = (term, from) => {
         const t = term.toLowerCase();
-        const lines = viewLines(data, view);
+        const lines = viewLines(data, view, treeOpts());
         for (let k = 1; k <= lines.length; k++) {
             const i = (from + k) % lines.length;
             const l = lines[i];
@@ -1138,7 +1153,7 @@ function interactive(initialData, initial, splash = true, color = true) {
     };
     const setView = (v) => {
         view = v;
-        const lines = viewLines(data, view);
+        const lines = viewLines(data, view, treeOpts());
         const i = lines.findIndex((l) => l.nodeId === selectedId);
         selRow = i >= 0 ? i : Math.max(0, lines.findIndex((l) => l.nodeId));
         selectedId = lines[selRow]?.nodeId ?? selectedId;
@@ -1336,7 +1351,7 @@ function interactive(initialData, initial, splash = true, color = true) {
                         }
                         else {
                             data = next;
-                            selectedId = viewOrder(data, view)[0];
+                            selectedId = viewOrder(data, view, treeOpts())[0];
                             selRow = 0;
                             status = `loaded: ${path} (${data.nodes.length} nodes)`;
                         }
@@ -1431,11 +1446,11 @@ function interactive(initialData, initial, splash = true, color = true) {
         else if (key === "\x1b[5~")
             move(-10);
         else if (key === "g") {
-            const ls = viewLines(data, view);
+            const ls = viewLines(data, view, treeOpts());
             jumpToRow(Math.max(0, ls.findIndex((l) => l.nodeId)));
         }
         else if (key === "G") {
-            const ls = viewLines(data, view);
+            const ls = viewLines(data, view, treeOpts());
             for (let i = ls.length - 1; i >= 0; i--)
                 if (ls[i]?.nodeId) {
                     jumpToRow(i);
@@ -1445,6 +1460,45 @@ function interactive(initialData, initial, splash = true, color = true) {
         else if (key === "/") {
             mode = "search";
             promptText = "";
+        }
+        else if (key === "?") {
+            mode = "help";
+        }
+        else if (key === "\r" || key === "\n") {
+            if (selectedId) {
+                rootId = selectedId;
+                view = "tree";
+                selRow = 0;
+                status = `root: ${selectedId} (Backspace to return)`;
+            }
+        }
+        else if (key === "\x7f" || key === "\x08") {
+            if (rootId) {
+                rootId = undefined;
+                status = "root: (all)";
+                const ls = viewLines(data, view, treeOpts());
+                const i = ls.findIndex((l) => l.nodeId === selectedId);
+                selRow = Math.max(0, i);
+            }
+        }
+        else if (key === "u") {
+            reverse = !reverse;
+            view = "tree";
+            if (selectedId)
+                rootId = selectedId;
+            selRow = 0;
+            status = reverse ? `where-used tree: ${selectedId ?? ""} (u to return)` : "tree (downward)";
+            if (!reverse)
+                rootId = undefined;
+        }
+        else if (key === "z" || key === " ") {
+            if (selectedId) {
+                if (folded.has(selectedId))
+                    folded.delete(selectedId);
+                else
+                    folded.add(selectedId);
+                status = folded.has(selectedId) ? `folded: ${selectedId}` : `unfolded: ${selectedId}`;
+            }
         }
         else if (key === "n" && searchTerm)
             findNext(searchTerm, selRow);

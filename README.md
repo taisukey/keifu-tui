@@ -158,6 +158,10 @@ One grammar, a renderer for each role:
 - [ohgi](https://github.com/taisukey/ohgi) — sunburst / icicle views of the same trees
 - [holon](https://github.com/taisukey/holon) — tree exploration where every part can become the whole
 
+Not an all-in-one charting library — a craftsman's toolbox. Each tool
+does one job, shares the same steel (the grammar), and adding a tool
+never makes the others heavier.
+
 ## License
 
 MIT © Taisuke Yanase (Studio Tico)

@@ -154,9 +154,7 @@ npx -y @0xff-ai/ael check --strict --depth
 - [ohgi](https://github.com/taisukey/ohgi) — 同じ木のサンバースト／icicle 表示
 - [holon](https://github.com/taisukey/holon) — どの部分も全体になれる木の探索
 
-何でも描ける汎用チャートライブラリではなく、職人の道具箱です。
-道具ごとに仕事が決まっていて、鋼（文法）は同じで、刃を1本足しても
-他の刃は重くなりません。
+文法は1つ。道具は小さく、それぞれ1つの仕事。データはそのまま渡ります。
 
 ## ライセンス
 

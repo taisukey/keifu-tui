@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-export declare const VERSION = "0.8.1";
+export declare const VERSION = "0.9.0";
 export interface KeifuNode {
     id: string;
     label: string;
@@ -239,4 +239,60 @@ export declare const HELP_LINES: string[];
 /** Splice `patch` into `line` at display column `start` (width-aware). */
 export declare function spliceCols(line: string, start: number, patch: string): string;
 export declare function overlayLines(screen: string[], overlay: string[], top: number, left: number): string[];
+export type UiMode = "main" | "menu" | "prompt" | "search" | "help";
+/** What the shell must do after a step; everything else is state. */
+export type UiEffect = "none" | "quit" | "import" | "splash";
+export interface UiState {
+    view: View;
+    /** Selection is a row, not just an id (shared parts repeat). */
+    selRow: number;
+    selectedId: string | undefined;
+    /** Enter re-roots the tree; Backspace walks navStack back. */
+    rootId: string | undefined;
+    /** u: where-used tree (walk parents). */
+    reverse: boolean;
+    navStack: NavState[];
+    /** z: folded node ids. Cloned on toggle; never mutated in place. */
+    folded: ReadonlySet<string>;
+    foldVersion: number;
+    mode: UiMode;
+    /** Index into MENU_ITEMS. */
+    menuCursor: number;
+    /** Text being typed in prompt/search mode. */
+    promptText: string;
+    searchTerm: string;
+    status: string;
+    effect: UiEffect;
+    /** Set when effect is "import": the path the shell should load. */
+    importPath: string | undefined;
+}
+/** Lines/order/rows for one view shape. The shell caches this across
+ *  keystrokes (100k nodes: rebuilding per key was ~18s/frame); the
+ *  reducer accepts it via ctx and recomputes only when the shape key
+ *  no longer matches the state. */
+export interface UiModel {
+    key: string;
+    lines: FrameLine[];
+    order: string[];
+    rows: number[];
+}
+export interface UiCtx {
+    data: KeifuData;
+    model?: UiModel;
+}
+export declare function viewModel(data: KeifuData, s: UiState): UiModel;
+export declare function initialUiState(data: KeifuData, view: View): UiState;
+/** After the shell loads an imported file: fresh navigation, selection on
+ *  the first node row, status naming the file. Pure; data swap is shell's. */
+export declare function applyImport(s: UiState, data: KeifuData, path: string): UiState;
+/** Import refused/failed: keep the old data and selection, name the reason. */
+export declare function applyImportError(s: UiState, status: string): UiState;
+/** One key through the UI. Pure: the input state is never mutated, and
+ *  effects come back as data in state.effect for the shell to execute.
+ *  Invariant after every step: when the current view has node rows,
+ *  lines[selRow].nodeId === selectedId, and selRow is in bounds. */
+export declare function step(s0: UiState, key: string, ctx: UiCtx): UiState;
+/** One mouse press (SGR button + 1-based x/y) through the UI. Wheel is
+ *  buttons 64/65. Mouse never clears the status line. */
+export declare function stepMouse(s0: UiState, btn: number, x: number, y: number, ctx: UiCtx): UiState;
 export {};

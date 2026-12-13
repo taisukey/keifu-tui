@@ -15,7 +15,7 @@
 import { readFileSync, openSync } from "node:fs";
 import { ReadStream } from "node:tty";
 import { homedir } from "node:os";
-export const VERSION = "0.8.1";
+export const VERSION = "0.9.0";
 export const VIEWS = ["tree", "list", "timeline", "graph"];
 // ---------- data helpers ----------
 const indexCache = new WeakMap();
@@ -1258,45 +1258,254 @@ export function overlayLines(screen, overlay, top, left) {
     });
     return out;
 }
-// ---------- interactive ----------
+const treeOptsOf = (s) => ({ rootId: s.rootId, reverse: s.reverse, folded: s.folded });
+const modelKeyOf = (s) => `${s.view}|${s.rootId ?? ""}|${s.reverse}|${s.foldVersion}`;
+export function viewModel(data, s) {
+    const lines = viewLines(data, s.view, treeOptsOf(s));
+    const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
+    return { key: modelKeyOf(s), lines, order: orderFromLines(lines), rows };
+}
+function modelFor(s, ctx) {
+    return ctx.model && ctx.model.key === modelKeyOf(s) ? ctx.model : viewModel(ctx.data, s);
+}
+export function initialUiState(data, view) {
+    const s = {
+        view, selRow: 0, selectedId: undefined, rootId: undefined, reverse: false,
+        navStack: [], folded: new Set(), foldVersion: 0, mode: "main", menuCursor: 0,
+        promptText: "", searchTerm: "", status: "", effect: "none", importPath: undefined,
+    };
+    const m = viewModel(data, s);
+    s.selRow = m.rows[0] ?? 0;
+    s.selectedId = m.lines[s.selRow]?.nodeId;
+    return s;
+}
+/** After the shell loads an imported file: fresh navigation, selection on
+ *  the first node row, status naming the file. Pure; data swap is shell's. */
+export function applyImport(s, data, path) {
+    const next = {
+        ...s, rootId: undefined, reverse: false, navStack: [], folded: new Set(),
+        foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined,
+        status: `loaded: ${path} (${data.nodes.length} nodes)`,
+    };
+    const m = viewModel(data, next);
+    next.selRow = m.rows[0] ?? 0;
+    next.selectedId = m.lines[next.selRow]?.nodeId;
+    return next;
+}
+/** Import refused/failed: keep the old data and selection, name the reason. */
+export function applyImportError(s, status) {
+    return { ...s, mode: "main", effect: "none", importPath: undefined, status };
+}
+function moveSel(s, ctx, d) {
+    const { lines, rows } = modelFor(s, ctx);
+    if (!rows.length)
+        return s;
+    const cur = Math.max(0, rows.indexOf(s.selRow));
+    const selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))];
+    return { ...s, selRow, selectedId: lines[selRow]?.nodeId };
+}
+function jumpToRow(s, ctx, row) {
+    const { lines } = modelFor(s, ctx);
+    return lines[row]?.nodeId ? { ...s, selRow: row, selectedId: lines[row].nodeId } : s;
+}
+function findNext(s, ctx, term, from) {
+    const t = term.toLowerCase();
+    const { lines } = modelFor(s, ctx);
+    for (let k = 1; k <= lines.length; k++) {
+        const i = (from + k) % lines.length;
+        const l = lines[i];
+        if (l.nodeId && (l.text.toLowerCase().includes(t) || l.nodeId.toLowerCase().includes(t)))
+            return { ...s, selRow: i, selectedId: l.nodeId, status: `/${term} — ${l.nodeId}` };
+    }
+    return { ...s, status: `/${term} — no match` };
+}
+function setView(s, ctx, v) {
+    const next = { ...s, view: v };
+    const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
+    return { ...next, selRow: t.selRow, selectedId: t.selectedId ?? s.selectedId };
+}
+/** The one place rootId/reverse change: push/pop the nav stack and resync
+ *  row+id against the new lines. */
+function gotoNav(s, ctx, target, push = true) {
+    const next = {
+        ...s, view: "tree", rootId: target.rootId, reverse: target.reverse,
+        navStack: push ? [...s.navStack, { rootId: s.rootId, reverse: s.reverse }] : s.navStack,
+    };
+    const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
+    return { ...next, selRow: t.selRow, selectedId: t.selectedId };
+}
+function openMenu(s) {
+    const sel = menuSelectable();
+    return { ...s, mode: "menu", menuCursor: sel.includes(s.menuCursor) ? s.menuCursor : sel[0] };
+}
+function moveMenu(s, d) {
+    const sel = menuSelectable();
+    const i = sel.indexOf(s.menuCursor);
+    return { ...s, menuCursor: sel[(i + d + sel.length) % sel.length] };
+}
+function activateMenu(s, ctx, idx) {
+    const item = MENU_ITEMS[idx];
+    if (!item || item.separator)
+        return s;
+    if (item.id === "quit")
+        return { ...s, effect: "quit" };
+    if (item.id === "import")
+        return { ...s, mode: "prompt", promptText: "" };
+    if (item.id === "help")
+        return { ...s, mode: "help" };
+    if (item.id === "splash")
+        return { ...s, mode: "main", effect: "splash" };
+    if (item.id.startsWith("view:"))
+        return { ...setView(s, ctx, item.id.slice(5)), mode: "main" };
+    return s;
+}
+/** One key through the UI. Pure: the input state is never mutated, and
+ *  effects come back as data in state.effect for the shell to execute.
+ *  Invariant after every step: when the current view has node rows,
+ *  lines[selRow].nodeId === selectedId, and selRow is in bounds. */
+export function step(s0, key, ctx) {
+    // Status lives for one keypress; an unhandled key leaves it on screen
+    // (the shell redraws the same frame), so only handled keys clear it.
+    const s = { ...s0, effect: "none", importPath: undefined, status: "" };
+    const unhandled = { ...s0, effect: "none", importPath: undefined };
+    if (s.mode === "search" || s.mode === "prompt") {
+        if (key === "\r" || key === "\n") {
+            if (s.mode === "search") {
+                const searchTerm = s.promptText.trim();
+                const next = { ...s, mode: "main", searchTerm };
+                return searchTerm ? findNext(next, ctx, searchTerm, s.selRow - 1) : next;
+            }
+            const path = s.promptText.trim();
+            return path
+                ? { ...s, mode: "main", effect: "import", importPath: path }
+                : { ...s, mode: "main" };
+        }
+        if (key === "\x1b" || key === "\x03")
+            return { ...s, mode: "main" };
+        if (key === "\x7f" || key === "\x08")
+            return { ...s, promptText: s.promptText.slice(0, -1) };
+        if (!key.startsWith("\x1b") && key >= " ")
+            return { ...s, promptText: s.promptText + key };
+        return unhandled;
+    }
+    if (s.mode === "help")
+        return { ...s, mode: "main" };
+    if (s.mode === "menu") {
+        if (key === "\x1b" || key === "m")
+            return { ...s, mode: "main" };
+        if (key === "\x1b[B" || key === "\x1bOB" || key === "j")
+            return moveMenu(s, 1);
+        if (key === "\x1b[A" || key === "\x1bOA" || key === "k")
+            return moveMenu(s, -1);
+        if (key === "\r" || key === "\n")
+            return activateMenu(s, ctx, s.menuCursor);
+        const hit = MENU_ITEMS.findIndex((m) => !m.separator && m.shortcut === key);
+        if (hit >= 0)
+            return activateMenu({ ...s, menuCursor: hit }, ctx, hit);
+        return unhandled;
+    }
+    // main mode
+    if (key === "q" || key === "\x03")
+        return { ...s, effect: "quit" };
+    if (key === "m")
+        return openMenu(s);
+    if (key === "i")
+        return { ...s, mode: "prompt", promptText: "" };
+    if (key === "h" || key === "?")
+        return { ...s, mode: "help" };
+    if (key === "s")
+        return { ...s, effect: "splash" };
+    if (key === "\t")
+        return setView(s, ctx, VIEWS[(VIEWS.indexOf(s.view) + 1) % VIEWS.length]);
+    if (["1", "2", "3", "4"].includes(key))
+        return setView(s, ctx, VIEWS[Number(key) - 1]);
+    if (key === "\x1b[B" || key === "\x1bOB" || key === "j")
+        return moveSel(s, ctx, 1);
+    if (key === "\x1b[A" || key === "\x1bOA" || key === "k")
+        return moveSel(s, ctx, -1);
+    if (key === "\x1b[6~")
+        return moveSel(s, ctx, 10);
+    if (key === "\x1b[5~")
+        return moveSel(s, ctx, -10);
+    if (key === "g")
+        return jumpToRow(s, ctx, modelFor(s, ctx).rows[0] ?? 0);
+    if (key === "G") {
+        const rows = modelFor(s, ctx).rows;
+        return jumpToRow(s, ctx, rows[rows.length - 1] ?? 0);
+    }
+    if (key === "/")
+        return { ...s, mode: "search", promptText: "" };
+    if (key === "\r" || key === "\n") {
+        if (!s.selectedId)
+            return unhandled;
+        return { ...gotoNav(s, ctx, { rootId: s.selectedId, reverse: s.reverse }), status: `root: ${s.selectedId} (Backspace to return)` };
+    }
+    if (key === "\x7f" || key === "\x08") {
+        const prev = s.navStack[s.navStack.length - 1];
+        if (prev) {
+            const next = gotoNav({ ...s, navStack: s.navStack.slice(0, -1) }, ctx, prev, false);
+            return { ...next, status: next.rootId ? `root: ${next.rootId}` : "root: (all)" };
+        }
+        if (s.rootId || s.reverse)
+            return { ...gotoNav(s, ctx, { rootId: undefined, reverse: false }, false), status: "root: (all)" };
+        return unhandled;
+    }
+    if (key === "u") {
+        if (!s.selectedId)
+            return unhandled;
+        const next = gotoNav(s, ctx, { rootId: s.selectedId, reverse: !s.reverse });
+        return { ...next, status: next.reverse ? `where-used tree: ${s.selectedId} (u to return)` : "tree (downward)" };
+    }
+    if (key === "z" || key === " ") {
+        if (!s.selectedId)
+            return unhandled;
+        const folded = new Set(s.folded);
+        if (folded.has(s.selectedId))
+            folded.delete(s.selectedId);
+        else
+            folded.add(s.selectedId);
+        return {
+            ...s, folded, foldVersion: s.foldVersion + 1,
+            status: folded.has(s.selectedId) ? `folded: ${s.selectedId}` : `unfolded: ${s.selectedId}`,
+        };
+    }
+    if (key === "n" && s.searchTerm)
+        return findNext(s, ctx, s.searchTerm, s.selRow);
+    return unhandled;
+}
+/** One mouse press (SGR button + 1-based x/y) through the UI. Wheel is
+ *  buttons 64/65. Mouse never clears the status line. */
+export function stepMouse(s0, btn, x, y, ctx) {
+    const s = { ...s0, effect: "none", importPath: undefined };
+    if (btn === 64)
+        return s.mode === "main" ? moveSel(s, ctx, -1) : s;
+    if (btn === 65)
+        return s.mode === "main" ? moveSel(s, ctx, 1) : s;
+    if (btn !== 0)
+        return s;
+    if (s.mode === "help")
+        return { ...s, mode: "main" };
+    if (s.mode === "menu") {
+        const lineIdx = y - 1 - 1; // screen row (1-based y) -> menu box line (box top at screen row 2)
+        const itemIdx = menuItemAtLine(lineIdx);
+        if (x >= 2 && x <= 1 + MENU_W && itemIdx >= 0)
+            return activateMenu({ ...s, menuCursor: itemIdx }, ctx, itemIdx);
+        return { ...s, mode: "main" };
+    }
+    if (s.mode === "main" && y === 1 && x <= 7)
+        return openMenu(s);
+    return s;
+}
 function interactive(initialData, initial, splash = true, color = true, hc = false) {
     let data = initialData;
-    let view = initial;
-    let selectedId = viewOrder(data, view)[0];
-    let selRow = 0; // selection is a row, not just an id (shared parts repeat)
-    let searchTerm = "";
-    let rootId; // Enter re-roots the tree; Backspace returns
-    let reverse = false; // u: where-used tree (walk parents)
-    const folded = new Set(); // z: fold / unfold
-    let foldVersion = 0;
-    const treeOpts = () => ({ rootId, reverse, folded });
-    // View model cache: lines/order/rows rebuilt only when the shape of the
-    // view changes, never per keystroke (100k nodes: ~18s/frame -> <1ms).
+    let state = initialUiState(data, initial);
+    // View model cache: rebuilt only when data identity or view shape changes.
     let modelCache;
-    const model = () => {
-        const key = `${view}|${rootId ?? ""}|${reverse}|${foldVersion}`;
-        if (modelCache && modelCache.data === data && modelCache.key === key)
-            return modelCache;
-        const lines = viewLines(data, view, treeOpts());
-        const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
-        modelCache = { data, key, lines, order: orderFromLines(lines), rows };
-        return modelCache;
+    const ctx = () => {
+        if (!modelCache || modelCache.data !== data || modelCache.model.key !== modelKeyOf(state))
+            modelCache = { data, model: viewModel(data, state) };
+        return { data, model: modelCache.model };
     };
-    const navStack = [];
-    const goto = (next, push = true) => {
-        if (push)
-            navStack.push({ rootId, reverse });
-        rootId = next.rootId;
-        reverse = next.reverse;
-        view = "tree";
-        const t = navTarget(model().lines, selectedId);
-        selRow = t.selRow;
-        selectedId = t.selectedId;
-    };
-    let mode = "main";
-    let menuCursor = 0; // index into MENU_ITEMS
-    let promptText = "";
-    let status = "";
     const out = process.stdout;
     const colorRange = (line, start, w) => {
         let col = 0;
@@ -1322,7 +1531,8 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     };
     const draw = () => {
         const W = out.columns ?? 100;
-        const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow, treeOpts(), model());
+        const c = ctx();
+        const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model);
         // Compose PLAIN lines first, overlay second, colour last: splicing a line
         // that already carries escape codes miscounts its display width and the
         // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -1334,65 +1544,29 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
             lines.push(r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`);
         });
         lines.push(f.bottom, f.footer);
-        if (mode === "menu") {
-            const padded = menuLines(menuCursor).map((l) => l + " ".repeat(Math.max(0, f.leftW - MENU_W)));
+        if (state.mode === "menu") {
+            const padded = menuLines(state.menuCursor).map((l) => l + " ".repeat(Math.max(0, f.leftW - MENU_W)));
             lines = overlayLines(lines, padded, 1, 1);
         }
-        if (mode === "help")
+        if (state.mode === "help")
             lines = overlayLines(lines, HELP_LINES, 2, 4);
-        if (mode === "prompt")
-            lines[lines.length - 1] = fit(` import JSON path: ${promptText}▮`, W);
-        else if (mode === "search")
-            lines[lines.length - 1] = fit(` /${promptText}▮`, W);
-        else if (status)
-            lines[lines.length - 1] = fit(` ${status}`, W);
+        if (state.mode === "prompt")
+            lines[lines.length - 1] = fit(` import JSON path: ${state.promptText}▮`, W);
+        else if (state.mode === "search")
+            lines[lines.length - 1] = fit(` /${state.promptText}▮`, W);
+        else if (state.status)
+            lines[lines.length - 1] = fit(` ${state.status}`, W);
         if (color)
             lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
-        if (mode === "menu") {
-            const menuRowIdx = menuCursor + 2;
+        if (state.mode === "menu") {
+            const menuRowIdx = state.menuCursor + 2;
             if (lines[menuRowIdx])
                 lines[menuRowIdx] = colorRange(lines[menuRowIdx], 1, MENU_W);
         }
-        else if (mode === "main" && selScreenRow >= 0) {
+        else if (state.mode === "main" && selScreenRow >= 0) {
             lines[selScreenRow] = colorRange(lines[selScreenRow], 1, f.leftW);
         }
         out.write("\x1b[H" + (hc && color ? "\x1b[1m\x1b[97m" : "") + lines.join("\n") + (hc && color ? "\x1b[0m" : ""));
-    };
-    const move = (d) => {
-        const { lines, rows } = model();
-        if (!rows.length)
-            return;
-        const cur = Math.max(0, rows.indexOf(selRow));
-        selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))];
-        selectedId = lines[selRow]?.nodeId;
-    };
-    const jumpToRow = (row) => {
-        const { lines } = model();
-        if (lines[row]?.nodeId) {
-            selRow = row;
-            selectedId = lines[row].nodeId;
-        }
-    };
-    const findNext = (term, from) => {
-        const t = term.toLowerCase();
-        const { lines } = model();
-        for (let k = 1; k <= lines.length; k++) {
-            const i = (from + k) % lines.length;
-            const l = lines[i];
-            if (l.nodeId && (l.text.toLowerCase().includes(t) || l.nodeId.toLowerCase().includes(t))) {
-                jumpToRow(i);
-                status = `/${term} — ${l.nodeId}`;
-                return true;
-            }
-        }
-        status = `/${term} — no match`;
-        return false;
-    };
-    const setView = (v) => {
-        view = v;
-        const t = navTarget(model().lines, selectedId);
-        selRow = t.selRow;
-        selectedId = t.selectedId ?? selectedId;
     };
     let restored = false;
     const restore = () => {
@@ -1418,9 +1592,9 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     };
     const startSplash = () => {
         splashing = true;
-        let step = 0;
+        let stepN = 0;
         const drawSplash = () => {
-            const ls = splashFrame(step, out.columns ?? 100, out.rows ?? 30)
+            const ls = splashFrame(stepN, out.columns ?? 100, out.rows ?? 30)
                 .map((l) => color ? l.replace("◉", "\x1b[93m●\x1b[0m") : l);
             out.write("\x1b[2J\x1b[H" + ls.join("\n"));
         };
@@ -1428,46 +1602,40 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
         if (splashTimer)
             clearInterval(splashTimer);
         splashTimer = setInterval(() => {
-            step++;
-            if (step >= SPLASH_STEPS) {
+            stepN++;
+            if (stepN >= SPLASH_STEPS) {
                 endSplash();
                 return;
             }
             drawSplash();
         }, 90);
     };
-    const openMenu = () => { mode = "menu"; const sel = menuSelectable(); if (!sel.includes(menuCursor))
-        menuCursor = sel[0]; };
-    const moveMenu = (d) => {
-        const sel = menuSelectable();
-        const i = sel.indexOf(menuCursor);
-        menuCursor = sel[(i + d + sel.length) % sel.length];
-    };
-    const activate = (idx) => {
-        const item = MENU_ITEMS[idx];
-        if (!item || item.separator)
-            return;
-        if (item.id === "quit")
+    // Execute the reducer's effect, then draw (unless quitting/splashing).
+    const runEffect = () => {
+        if (state.effect === "quit")
             return quit();
-        if (item.id === "import") {
-            mode = "prompt";
-            promptText = "";
-            return;
-        }
-        if (item.id === "help") {
-            mode = "help";
-            return;
-        }
-        if (item.id === "splash") {
-            mode = "main";
+        if (state.effect === "splash") {
             startSplash();
             return;
         }
-        if (item.id.startsWith("view:")) {
-            setView(item.id.slice(5));
-            mode = "main";
-            return;
+        if (state.effect === "import" && state.importPath) {
+            const path = state.importPath;
+            try {
+                const next = loadData(path);
+                const problems = validate(next);
+                if (problems.length) {
+                    state = applyImportError(state, `not loaded: ${path} has ${problems.length} problem(s) — ${formatProblems(problems, path).split("\n")[1]?.trim() ?? ""}`);
+                }
+                else {
+                    data = next;
+                    state = applyImport(state, data, path);
+                }
+            }
+            catch (e) {
+                state = applyImportError(state, `cannot load ${path}: ${e.message}`);
+            }
         }
+        draw();
     };
     // Keys come from the terminal even when data arrived via a pipe.
     let input = process.stdin;
@@ -1476,7 +1644,7 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
             input = new ReadStream(openSync("/dev/tty", "r"));
         }
         catch {
-            console.log(render(data, view));
+            console.log(render(data, state.view));
             return;
         }
     }
@@ -1491,253 +1659,16 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     else
         draw();
     const handleKey = (chunk) => {
-        // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
-        const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
-        if (mouse) {
-            if (splashing) {
-                endSplash();
-                return;
-            }
-            const btn = Number(mouse[1]);
-            const x = Number(mouse[2]);
-            const y = Number(mouse[3]);
-            if (btn === 64) {
-                if (mode === "main") {
-                    move(-1);
-                    draw();
-                }
-                return;
-            }
-            if (btn === 65) {
-                if (mode === "main") {
-                    move(1);
-                    draw();
-                }
-                return;
-            }
-            if (btn !== 0)
-                return;
-            if (mode === "help") {
-                mode = "main";
-                draw();
-                return;
-            }
-            if (mode === "menu") {
-                const lineIdx = y - 1 - 1; // screen row (1-based y) -> menu box line (box top at screen row 2)
-                const itemIdx = menuItemAtLine(lineIdx);
-                if (x >= 2 && x <= 1 + MENU_W && itemIdx >= 0) {
-                    menuCursor = itemIdx;
-                    activate(itemIdx);
-                    if (!splashing)
-                        draw();
-                }
-                else {
-                    mode = "main";
-                    draw();
-                }
-                return;
-            }
-            if (mode === "main" && y === 1 && x <= 7) {
-                openMenu();
-                draw();
-            }
-            return;
-        }
         if (splashing) {
             endSplash();
             return;
         }
-        status = "";
-        const key = chunk;
-        if (mode === "search") {
-            if (key === "\r" || key === "\n") {
-                searchTerm = promptText.trim();
-                mode = "main";
-                if (searchTerm)
-                    findNext(searchTerm, selRow - 1);
-                draw();
-                return;
-            }
-            if (key === "\x1b" || key === "\x03") {
-                mode = "main";
-                draw();
-                return;
-            }
-            if (key === "\x7f" || key === "\x08") {
-                promptText = promptText.slice(0, -1);
-                draw();
-                return;
-            }
-            if (!key.startsWith("\x1b") && key >= " ") {
-                promptText += key;
-                draw();
-            }
-            return;
-        }
-        if (mode === "prompt") {
-            if (key === "\r" || key === "\n") {
-                const path = promptText.trim();
-                mode = "main";
-                if (path) {
-                    try {
-                        const next = loadData(path);
-                        const problems = validate(next);
-                        if (problems.length) {
-                            status = `not loaded: ${path} has ${problems.length} problem(s) — ${formatProblems(problems, path).split("\n")[1]?.trim() ?? ""}`;
-                        }
-                        else {
-                            data = next;
-                            rootId = undefined;
-                            reverse = false;
-                            navStack.length = 0;
-                            folded.clear();
-                            foldVersion++;
-                            selectedId = model().order[0];
-                            selRow = model().rows[0] ?? 0;
-                            status = `loaded: ${path} (${data.nodes.length} nodes)`;
-                        }
-                    }
-                    catch (e) {
-                        status = `cannot load ${path}: ${e.message}`;
-                    }
-                }
-                draw();
-                return;
-            }
-            if (key === "\x1b" || key === "\x03") {
-                mode = "main";
-                draw();
-                return;
-            }
-            if (key === "\x7f" || key === "\x08") {
-                promptText = promptText.slice(0, -1);
-                draw();
-                return;
-            }
-            if (!key.startsWith("\x1b") && key >= " ") {
-                promptText += key;
-                draw();
-            }
-            return;
-        }
-        if (mode === "help") {
-            mode = "main";
-            draw();
-            return;
-        }
-        if (mode === "menu") {
-            if (key === "\x1b" || key === "m") {
-                mode = "main";
-                draw();
-                return;
-            }
-            if (key === "\x1b[B" || key === "\x1bOB" || key === "j") {
-                moveMenu(1);
-                draw();
-                return;
-            }
-            if (key === "\x1b[A" || key === "\x1bOA" || key === "k") {
-                moveMenu(-1);
-                draw();
-                return;
-            }
-            if (key === "\r" || key === "\n") {
-                activate(menuCursor);
-                if (!splashing)
-                    draw();
-                return;
-            }
-            const hit = MENU_ITEMS.findIndex((m) => !m.separator && m.shortcut === key);
-            if (hit >= 0) {
-                menuCursor = hit;
-                activate(hit);
-                if (!splashing)
-                    draw();
-                return;
-            }
-            return;
-        }
-        // main mode
-        if (key === "q" || key === "\x03")
-            return quit();
-        else if (key === "m") {
-            openMenu();
-        }
-        else if (key === "i") {
-            mode = "prompt";
-            promptText = "";
-        }
-        else if (key === "h") {
-            mode = "help";
-        }
-        else if (key === "s") {
-            startSplash();
-            return;
-        }
-        else if (key === "\t")
-            setView(VIEWS[(VIEWS.indexOf(view) + 1) % VIEWS.length]);
-        else if (["1", "2", "3", "4"].includes(key))
-            setView(VIEWS[Number(key) - 1]);
-        else if (key === "\x1b[B" || key === "\x1bOB" || key === "j")
-            move(1);
-        else if (key === "\x1b[A" || key === "\x1bOA" || key === "k")
-            move(-1);
-        else if (key === "\x1b[6~")
-            move(10);
-        else if (key === "\x1b[5~")
-            move(-10);
-        else if (key === "g") {
-            jumpToRow(model().rows[0] ?? 0);
-        }
-        else if (key === "G") {
-            const rows = model().rows;
-            jumpToRow(rows[rows.length - 1] ?? 0);
-        }
-        else if (key === "/") {
-            mode = "search";
-            promptText = "";
-        }
-        else if (key === "?") {
-            mode = "help";
-        }
-        else if (key === "\r" || key === "\n") {
-            if (selectedId) {
-                goto({ rootId: selectedId, reverse });
-                status = `root: ${selectedId} (Backspace to return)`;
-            }
-        }
-        else if (key === "\x7f" || key === "\x08") {
-            const prev = navStack.pop();
-            if (prev) {
-                goto(prev, false);
-                status = rootId ? `root: ${rootId}` : "root: (all)";
-            }
-            else if (rootId || reverse) {
-                goto({ rootId: undefined, reverse: false }, false);
-                status = "root: (all)";
-            }
-        }
-        else if (key === "u") {
-            if (selectedId) {
-                goto({ rootId: selectedId, reverse: !reverse });
-                status = reverse ? `where-used tree: ${selectedId} (u to return)` : "tree (downward)";
-            }
-        }
-        else if (key === "z" || key === " ") {
-            if (selectedId) {
-                if (folded.has(selectedId))
-                    folded.delete(selectedId);
-                else
-                    folded.add(selectedId);
-                foldVersion++;
-                status = folded.has(selectedId) ? `folded: ${selectedId}` : `unfolded: ${selectedId}`;
-            }
-        }
-        else if (key === "n" && searchTerm)
-            findNext(searchTerm, selRow);
-        else
-            return;
-        draw();
+        // Mouse (SGR): ESC [ < button ; x ; y M (press) / m (release)
+        const mouse = /^\x1b\[<(\d+);(\d+);(\d+)M/.exec(chunk);
+        state = mouse
+            ? stepMouse(state, Number(mouse[1]), Number(mouse[2]), Number(mouse[3]), ctx())
+            : step(state, chunk, ctx());
+        runEffect();
     };
     input.on("data", (chunk) => {
         // Split batched input (key repeat, SSH) into single keys / sequences.

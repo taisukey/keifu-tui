@@ -436,3 +436,129 @@ test("0.8.1: --version, ~ expansion, bidi strip, ZWJ width", () => {
   assert.equal(stripControls("a\u202eb\u2066c"), "abc");
   assert.equal(sw2("👨‍👩‍👧"), 2);
 });
+
+// ---- 0.9.0: reducer + property test ----
+import { initialUiState, step, stepMouse, applyImport } from "../dist/keifu-tui.js";
+
+const press = (s, keys, d = data) => keys.reduce((st, k) => step(st, k, { data: d }), s);
+const invariant = (s, d = data) => {
+  const lines = viewLines(d, s.view, { rootId: s.rootId, reverse: s.reverse, folded: s.folded });
+  assert.ok(s.selRow >= 0 && s.selRow < Math.max(1, lines.length), `selRow ${s.selRow} out of ${lines.length}`);
+  if (lines.some((l) => l.nodeId))
+    assert.equal(lines[s.selRow]?.nodeId, s.selectedId, `row/id desync: row=${s.selRow} id=${s.selectedId} view=${s.view} mode=${s.mode}`);
+  for (const nav of s.navStack) assert.equal(typeof nav.reverse, "boolean");
+};
+
+test("0.9: reducer u,u,Backspace keeps row and id in sync (0.8.0 bug)", () => {
+  let s = press(initialUiState(data, "tree"), ["j", "j"]); // proj -> eng -> pst
+  assert.equal(s.selectedId, "pst");
+  s = press(s, ["u"]);
+  assert.equal(s.reverse, true);
+  assert.equal(s.rootId, "pst");
+  assert.equal(s.selectedId, "pst");
+  invariant(s);
+  s = press(s, ["u"]); // downward again; selection must not jump to Project
+  assert.equal(s.reverse, false);
+  assert.equal(s.selectedId, "pst");
+  invariant(s);
+  s = press(s, ["\x7f"]); // back to where-used pst
+  assert.equal(s.reverse, true);
+  assert.equal(s.rootId, "pst");
+  invariant(s);
+  s = press(s, ["\x7f"]); // back to all roots, not a 1-row tree
+  assert.equal(s.reverse, false);
+  assert.equal(s.rootId, undefined);
+  assert.equal(s.selectedId, "pst");
+  invariant(s);
+});
+
+test("0.9: reducer Enter re-roots, Backspace restores; state is not mutated", () => {
+  const s0 = press(initialUiState(data, "tree"), ["j"]); // eng
+  const s1 = step(s0, "\r", { data });
+  assert.equal(s1.rootId, "eng");
+  assert.equal(s1.selectedId, "eng");
+  assert.equal(s1.navStack.length, 1);
+  assert.equal(s0.rootId, undefined); // input untouched
+  assert.equal(s0.navStack.length, 0);
+  const s2 = step(s1, "\x7f", { data });
+  assert.equal(s2.rootId, undefined);
+  assert.equal(s2.selectedId, "eng");
+  invariant(s2);
+  const folded = step(s2, "z", { data });
+  assert.ok(folded.folded.has("eng"));
+  assert.equal(s2.folded.size, 0); // folded set cloned, not mutated
+  invariant(folded);
+});
+
+test("0.9: reducer menu, search, help, effects as data", () => {
+  let s = step(initialUiState(data, "tree"), "m", { data });
+  assert.equal(s.mode, "menu");
+  s = step(s, "q", { data }); // menu shortcut
+  assert.equal(s.effect, "quit");
+  s = press(initialUiState(data, "tree"), ["/", "c", "l", "i", "p", "\r"]);
+  assert.equal(s.mode, "main");
+  assert.equal(s.selectedId, "clip");
+  assert.match(s.status, /\/clip — clip/);
+  s = step(s, "n", { data }); // next Circlip occurrence (shared part)
+  assert.equal(s.selectedId, "clip");
+  invariant(s);
+  s = press(initialUiState(data, "tree"), ["i", "~", "/", "x", "\r"]);
+  assert.equal(s.effect, "import");
+  assert.equal(s.importPath, "~/x");
+  const imported = applyImport(s, data, "~/x");
+  assert.equal(imported.effect, "none");
+  assert.equal(imported.selectedId, "proj");
+  assert.match(imported.status, /loaded: ~\/x \(8 nodes\)/);
+  s = press(initialUiState(data, "tree"), ["?", "j"]);
+  assert.equal(s.mode, "main"); // any key closes help, j is swallowed
+  assert.equal(s.selectedId, "proj");
+  // mouse: wheel down, mark click opens menu, click outside closes
+  s = stepMouse(initialUiState(data, "tree"), 65, 10, 5, { data });
+  assert.equal(s.selectedId, "eng");
+  s = stepMouse(s, 0, 3, 1, { data });
+  assert.equal(s.mode, "menu");
+  s = stepMouse(s, 0, 60, 20, { data });
+  assert.equal(s.mode, "main");
+  invariant(s);
+});
+
+test("0.9: property — 20k random keys/mouse, selection invariant holds", () => {
+  // Second dataset: deeper, shared parts, groups/days/events present.
+  const nodes = [], edges = [];
+  for (let i = 0; i < 40; i++) nodes.push({ id: "n" + i, label: "Part " + i, group: "g" + (i % 4), day: i % 5 });
+  for (let i = 0; i < 39; i++) edges.push({ from: "n" + i, to: "n" + (i + 1), qty: 2 });
+  for (let i = 0; i < 36; i += 3) edges.push({ from: "n" + i, to: "n39", qty: 1 }); // shared tail
+  for (let i = 1; i < 38; i += 5) edges.push({ from: "n0", to: "n" + i });
+  const synth = { nodes, edges, dates: ["d0", "d1", "d2", "d3", "d4"], events: [{ day: 1, text: "ev" }] };
+  const keys = [
+    "j", "j", "j", "k", "k", "g", "G", "\t", "1", "2", "3", "4", "/", "n",
+    "\r", "\x7f", "u", "z", " ", "?", "m", "q", "h", "s", "i", "\x1b",
+    "\x1b[B", "\x1b[A", "\x1bOB", "\x1bOA", "\x1b[6~", "\x1b[5~",
+    "c", "l", "p", "x", "~", ".", "\x03",
+  ];
+  const mulberry32 = (seed) => () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let steps = 0;
+  for (const [seed, d] of [[1, data], [42, synth], [1337, data], [20261213, synth], [777, data]]) {
+    const rnd = mulberry32(seed);
+    let s = initialUiState(d, "tree");
+    invariant(s, d);
+    for (let i = 0; i < 4000; i++) {
+      if (rnd() < 0.1) {
+        const btn = [0, 64, 65][Math.floor(rnd() * 3)];
+        s = stepMouse(s, btn, 1 + Math.floor(rnd() * 45), 1 + Math.floor(rnd() * 22), { data: d });
+      } else {
+        s = step(s, keys[Math.floor(rnd() * keys.length)], { data: d });
+      }
+      steps++;
+      invariant(s, d); // no exception, row/id agree, selRow in bounds
+      assert.ok(["none", "quit", "import", "splash"].includes(s.effect));
+      if (s.effect === "import") assert.equal(typeof s.importPath, "string");
+    }
+  }
+  assert.equal(steps, 20000);
+});

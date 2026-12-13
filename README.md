@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 16.7 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 18.1 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -141,7 +141,7 @@ The TUI shell is hand-rolled ANSI — no Ink, no OpenTUI. The comparison and the
 
 ### Architecture spec (.ael)
 
-The boundary spec and its honest limit are in [docs/architecture-spec.md](docs/architecture-spec.md).
+The boundary spec and its honest limit are in [docs/architecture-spec.md](docs/architecture-spec.md). Large-lineage measurements are in [docs/measured.md](docs/measured.md).
 
 ## The family
 

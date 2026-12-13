@@ -442,11 +442,14 @@ import { initialUiState, step, stepMouse, applyImport } from "../dist/keifu-tui.
 
 const press = (s, keys, d = data) => keys.reduce((st, k) => step(st, k, { data: d }), s);
 const invariant = (s, d = data) => {
-  const lines = viewLines(d, s.view, { rootId: s.rootId, reverse: s.reverse, folded: s.folded });
+  const lines = viewLines(d, s.view, { rootId: s.rootId, reverse: s.reverse, folded: s.reverse ? s.foldedReverse : s.foldedForward });
   assert.ok(s.selRow >= 0 && s.selRow < Math.max(1, lines.length), `selRow ${s.selRow} out of ${lines.length}`);
   if (lines.some((l) => l.nodeId))
     assert.equal(lines[s.selRow]?.nodeId, s.selectedId, `row/id desync: row=${s.selRow} id=${s.selectedId} view=${s.view} mode=${s.mode}`);
   for (const nav of s.navStack) assert.equal(typeof nav.reverse, "boolean");
+  // Navigation shape: at the top (no root, downward) iff the stack is empty.
+  assert.equal(!s.rootId && !s.reverse, s.navStack.length === 0,
+    `nav desync: rootId=${s.rootId} reverse=${s.reverse} stack=${s.navStack.length}`);
 };
 
 test("0.9: reducer u,u,Backspace keeps row and id in sync (0.8.0 bug)", () => {
@@ -485,8 +488,8 @@ test("0.9: reducer Enter re-roots, Backspace restores; state is not mutated", ()
   assert.equal(s2.selectedId, "eng");
   invariant(s2);
   const folded = step(s2, "z", { data });
-  assert.ok(folded.folded.has("eng"));
-  assert.equal(s2.folded.size, 0); // folded set cloned, not mutated
+  assert.ok(folded.foldedForward.has("eng"));
+  assert.equal(s2.foldedForward.size, 0); // folded set cloned, not mutated
   invariant(folded);
 });
 
@@ -663,4 +666,217 @@ test("0.10: schema:1 on query, diff and print JSON", () => {
   assert.equal(parsed.schema, 1);
   assert.equal(parsed.view, "tree");
   assert.ok(parsed.count > 0);
+});
+
+// ---- 0.10.1: Sonnet re-review fixes ----
+import { viewModel, totalFromRoots, SCHEMA_VERSION } from "../dist/keifu-tui.js";
+
+test("0.10.1: folding in the where-used tree does not fold the downward tree", () => {
+  // Sonnet's repro: u to where-used, z folds Engine there, Backspace back.
+  let s = press(initialUiState(data, "tree"), ["j", "j"]); // pst
+  s = press(s, ["u", "j"]); // where-used tree rooted at pst, move to eng
+  assert.equal(s.reverse, true);
+  assert.equal(s.selectedId, "eng");
+  s = step(s, "z", { data });
+  assert.ok(s.foldedReverse.has("eng"));
+  assert.equal(s.foldedForward.size, 0);
+  s = press(s, ["\x7f", "\x7f"]); // back to all roots, downward
+  assert.equal(s.reverse, false);
+  assert.equal(s.rootId, undefined);
+  const lines = viewLines(data, "tree", { folded: s.foldedForward });
+  assert.ok(!lines.some((l) => l.text.includes("folded")), "downward tree must not show the reverse fold");
+  assert.ok(lines.some((l) => l.nodeId === "pst"));
+  invariant(s);
+  // and the reverse fold is still there when going back up
+  s = press(s, ["u"]);
+  const up = viewLines(data, "tree", { rootId: s.rootId, reverse: true, folded: s.foldedReverse });
+  assert.ok(up.some((l) => l.text.includes("▸ (1 folded)")));
+});
+
+test("0.10.1: totalFromRoots equals the per-root roll-up (sample + random DAG)", () => {
+  const oldWay = (d, id) => {
+    let total = 0;
+    for (const r of roots(d)) {
+      if (r.id === id) { total += 1; continue; }
+      total += qtyRollup(d, r.id).find((x) => x.id === id)?.qty ?? 0;
+    }
+    return total;
+  };
+  for (const n of data.nodes) assert.equal(totalFromRoots(data, n.id), oldWay(data, n.id), n.id);
+  assert.equal(totalFromRoots(data, "clip"), 4);
+  const mulberry32 = (seed) => () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let trial = 0; trial < 60; trial++) {
+    const rnd = mulberry32(1000 + trial);
+    const N = 30, nodes = [], edges = [];
+    for (let i = 0; i < N; i++) nodes.push({ id: "n" + i, label: "P" + i });
+    for (let i = 0; i < N; i++)
+      for (let j = i + 1; j < N; j++)
+        if (rnd() < 0.12) edges.push({ from: "n" + i, to: "n" + j, qty: 1 + Math.floor(rnd() * 3) });
+    const d = { nodes, edges };
+    for (const n of nodes) assert.equal(totalFromRoots(d, n.id), oldWay(d, n.id), `trial ${trial} ${n.id}`);
+  }
+});
+
+test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI", () => {
+  const wrapper = join(tmpdir(), "my-keifu-tui.js");
+  writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
+  try {
+    const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
+    assert.match(out, /wrapper ran 0\.10\.1/);
+    assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
+  } finally { unlinkSync(wrapper); }
+  // the real CLI still runs
+  const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
+  assert.equal(out.trim(), "keifu-tui 0.10.1");
+});
+
+test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.edges.find((e) => e.from === "pst" && e.to === "clip").qty = 1; // only this edge changes
+  const { data: merged, marks, edgeMarks } = mergeDiff(data, b);
+  assert.equal(marks.size, 0, "no node changed, so no node marks");
+  assert.equal(edgeMarks.size, 1);
+  const lines = treeLines(merged, { marks, edgeMarks });
+  const clipLines = lines.filter((l) => l.nodeId === "clip");
+  assert.equal(clipLines.length, 2);
+  const changed = clipLines.find((l) => l.status === "changed");
+  assert.ok(changed, "the pst->clip line carries the mark");
+  assert.match(changed.text, /~ Circlip \[CLIP\] ×2→×1/);
+  const untouched = clipLines.find((l) => l !== changed);
+  assert.equal(untouched.status, undefined, "crk->clip occurrence is unmarked");
+  assert.ok(!untouched.text.includes("~"));
+  // CLI --diff --print shows the same; status counts live in the TUI line
+  const fa = join(tmpdir(), "keifu-diff2-a.json"), fb = join(tmpdir(), "keifu-diff2-b.json");
+  writeFileSync(fa, JSON.stringify(data)); writeFileSync(fb, JSON.stringify(b));
+  try {
+    const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), "--diff", fa, fb, "--print"], { encoding: "utf8" });
+    assert.match(out, /×2→×1/);
+    assert.equal((out.match(/~ Circlip/g) ?? []).length, 1);
+  } finally { unlinkSync(fa); unlinkSync(fb); }
+});
+
+test("0.10.1: diff-mode needs/used-by exclude removed parts, listed separately", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.nodes = b.nodes.filter((n) => n.id !== "blt");
+  b.edges = b.edges.filter((e) => e.to !== "blt");
+  const { data: merged, marks } = mergeDiff(data, b);
+  const eng = merged.nodes.find((n) => n.id === "eng");
+  const needs = detailTabLines(merged, eng, "needs", marks);
+  assert.ok(!needs.some((l) => /^ {2}blt /.test(l)), "removed part not in the counted list");
+  assert.ok(needs.some((l) => l.includes("removed (not counted):")));
+  assert.ok(needs.some((l) => /- blt \(Bolt M6\) ×4/.test(l)));
+  assert.match(needs.at(-3), /5 kinds in total/); // pst crk cyl clip gsk
+  const blt = merged.nodes.find((n) => n.id === "blt");
+  const used = detailTabLines(merged, blt, "used-by", marks);
+  assert.match(used.at(-1), /total from roots: ×0 \(removed\)/);
+  // without marks the same merged data counts everything (old behaviour)
+  const plain = detailTabLines(merged, eng, "needs");
+  assert.ok(plain.some((l) => /^ {2}blt \(Bolt M6\) ×4/.test(l)));
+});
+
+test("0.10.1: differential — cached model and fresh model agree step for step", () => {
+  const nodes = [], edges = [];
+  for (let i = 0; i < 40; i++) nodes.push({ id: "n" + i, label: "Part " + i, group: "g" + (i % 4), day: i % 5 });
+  for (let i = 0; i < 39; i++) edges.push({ from: "n" + i, to: "n" + (i + 1), qty: 2 });
+  for (let i = 0; i < 36; i += 3) edges.push({ from: "n" + i, to: "n39", qty: 1 });
+  for (let i = 1; i < 38; i += 5) edges.push({ from: "n0", to: "n" + i });
+  const synth = { nodes, edges, dates: ["d0", "d1", "d2", "d3", "d4"], events: [{ day: 1, text: "ev" }] };
+  const keys = [
+    "j", "j", "j", "k", "k", "g", "G", "\t", "1", "2", "3", "4", "/", "n",
+    "\r", "\x7f", "u", "z", " ", "?", "m", "q", "h", "s", "i", "\x1b",
+    "\x1b[B", "\x1b[A", "\x1bOB", "\x1bOA", "\x1b[6~", "\x1b[5~",
+    "c", "l", "p", "x", "~", ".", "[", "]", "\x03",
+  ];
+  const mulberry32 = (seed) => () => {
+    seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const norm = (s) => JSON.stringify(s, (k, v) =>
+    v instanceof Set ? [...v].sort() : v instanceof Map ? [...v.entries()].sort() : v);
+  let steps = 0;
+  for (const [seed, start] of [[7, data], [99, synth], [4242, data], [20261213, synth]]) {
+    const rnd = mulberry32(seed);
+    let d = start;
+    let s = initialUiState(d, "tree");
+    let cache; // shell-style: held across steps, refreshed on key change
+    for (let i = 0; i < 3000; i++) {
+      const fresh = viewModel(d, s);
+      if (!cache || cache.key !== fresh.key) cache = fresh;
+      let a, b;
+      if (rnd() < 0.1) {
+        const btn = [0, 64, 65][Math.floor(rnd() * 3)];
+        const x = 1 + Math.floor(rnd() * 45), y = 1 + Math.floor(rnd() * 22);
+        a = stepMouse(s, btn, x, y, { data: d, model: cache });
+        b = stepMouse(s, btn, x, y, { data: d });
+      } else {
+        const key = keys[Math.floor(rnd() * keys.length)];
+        a = step(s, key, { data: d, model: cache });
+        b = step(s, key, { data: d });
+      }
+      assert.equal(norm(a), norm(b), `cache divergence seed=${seed} step=${i}`);
+      s = b;
+      steps++;
+      if (s.effect === "import") {
+        // Shell simulation: swap the data, applyImport, drop the cache.
+        d = d === data ? synth : data;
+        s = applyImport(s, d, s.importPath);
+        cache = undefined;
+        invariant(s, d);
+      }
+    }
+  }
+  assert.equal(steps, 12000);
+});
+
+test("0.10.1: viewModel memo returns the same model for the same shape", () => {
+  const s = initialUiState(data, "tree");
+  const m1 = viewModel(data, s);
+  assert.equal(viewModel(data, s), m1);
+  const moved = step(s, "j", { data });
+  assert.equal(viewModel(data, moved), m1, "selection move does not rebuild");
+  const folded = step(moved, "z", { data });
+  assert.notEqual(viewModel(data, folded), m1, "fold rebuilds");
+});
+
+test("0.10.1: right pane keeps indentation", () => {
+  const frame = renderFrame(data, "tree", "pst", 100, 24);
+  assert.match(frame, /│ {3}id: pst/);
+  assert.match(frame, /│ {3}parents: Engine assembly/);
+  const needs = renderFrame(data, "tree", "eng", 100, 24, "needs");
+  assert.match(needs, /│ {3}clip \(Circlip\) ×4/);
+});
+
+test("0.10.1: deep chain print/json prefix folds instead of exploding", () => {
+  const N = 20000, nodes = [], edges = [];
+  for (let i = 0; i < N; i++) nodes.push({ id: "n" + i, label: "P" + i });
+  for (let i = 0; i < N - 1; i++) edges.push({ from: "n" + i, to: "n" + (i + 1) });
+  const lines = treeLines({ nodes, edges });
+  assert.equal(lines.length, N);
+  const total = lines.reduce((sum, l) => sum + l.text.length, 0);
+  assert.ok(total < N * 40, `total chars ${total}`);
+  assert.match(lines[N - 1].text, /… 19999 └─ P19999/);
+  assert.match(lines[2].text, /^ {3}└─ P2$/); // shallow output unchanged
+  // CLI --print and --print --json survive the same chain
+  const f = join(tmpdir(), "keifu-deep.json");
+  writeFileSync(f, JSON.stringify({ nodes, edges }));
+  try {
+    const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), f, "--print"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    assert.match(out, /… 19999 └─ P19999/);
+    const parsed = JSON.parse(execFileSync("node", [join(root, "dist/keifu-tui.js"), f, "--print", "--json"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+    assert.equal(parsed.count, N);
+    assert.equal(parsed.schema, 1);
+  } finally { unlinkSync(f); }
+});
+
+test("0.10.1: SCHEMA_VERSION is exported and matches the JSON answers", () => {
+  assert.equal(SCHEMA_VERSION, 1);
+  assert.equal(JSON.parse(runQuery(data, "stats", [], true)).schema, SCHEMA_VERSION);
+  assert.equal(JSON.parse(runDiff(data, data, true)).schema, SCHEMA_VERSION);
 });

@@ -12,10 +12,13 @@
  * Zero runtime dependencies. Interactive when stdout is a TTY,
  * plain print otherwise (pipe- and agent-friendly).
  */
-import { readFileSync, openSync } from "node:fs";
+import { readFileSync, openSync, realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { homedir } from "node:os";
-export const VERSION = "0.10.0";
+export const VERSION = "0.10.1";
+/** Version of the --json answer shapes; keifu-mcp checks it at startup. */
+export const SCHEMA_VERSION = 1;
 export const VIEWS = ["tree", "list", "timeline", "graph"];
 // ---------- data helpers ----------
 const indexCache = new WeakMap();
@@ -89,6 +92,8 @@ function edgeSuffix(e) {
     const lbl = e.label ? ` — ${e.label}` : "";
     return `${qty}${derive}${lbl}`;
 }
+export const edgeMarkKey = (from, to, qty) => `${from}\0${to}\0${qty ?? ""}`;
+const PREFIX_CAP = 40;
 export function treeLines(data, opts = {}) {
     const { byId, children, parents } = index(data);
     const nextEdges = (id) => (opts.reverse ? parents.get(id) : children.get(id)) ?? [];
@@ -100,9 +105,11 @@ export function treeLines(data, opts = {}) {
     const expanded = new Set();
     const stack = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
     while (stack.length) {
-        const { node, prefix, isLast, isRoot, suffix, depth } = stack.pop();
-        const head = isRoot ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`;
-        const st = opts.marks?.get(node.id);
+        const { node, prefix, isLast, isRoot, suffix, depth, edgeMark } = stack.pop();
+        // Beyond the cap the indent folds to "… depth": a 20k chain otherwise
+        // builds quadratic prefix text and dies on string length.
+        const head = isRoot ? "" : depth > PREFIX_CAP ? `… ${depth} ${isLast ? "└─ " : "├─ "}` : `${prefix}${isLast ? "└─ " : "├─ "}`;
+        const st = opts.marks?.get(node.id) ?? edgeMark?.status;
         const mark = st ? `${st === "added" ? "+" : st === "removed" ? "-" : "~"} ` : "";
         const kids = nextEdges(node.id);
         if (expanded.has(node.id)) {
@@ -115,13 +122,16 @@ export function treeLines(data, opts = {}) {
             continue;
         }
         out.push({ text: `${head}${mark}${label(node)}${suffix}`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
-        const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
+        const childPrefix = isRoot || depth > PREFIX_CAP ? "" : `${prefix}${isLast ? "   " : "│  "}`;
         const items = [];
         kids.forEach((e, i) => {
             const c = byId.get(nextId(e));
             if (!c)
                 return;
-            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: edgeSuffix(e), depth: depth + 1 });
+            const em = opts.edgeMarks?.get(edgeMarkKey(e.from, e.to, e.qty));
+            // A changed edge shows both quantities in place of the new one.
+            const suffix = em?.note ? ` ${em.note}${e.type === "derive" ? " (derive)" : ""}${e.label ? ` — ${e.label}` : ""}` : edgeSuffix(e);
+            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix, depth: depth + 1, edgeMark: em });
         });
         stack.push(...items.reverse());
     }
@@ -219,7 +229,7 @@ export function detail(data, node) {
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
 const tabCache = new WeakMap();
-export function detailTabLines(data, node, tab) {
+export function detailTabLines(data, node, tab, marks) {
     if (tab === "detail")
         return detail(data, node).split("\n");
     let cache = tabCache.get(data);
@@ -227,13 +237,21 @@ export function detailTabLines(data, node, tab) {
         cache = new Map();
         tabCache.set(data, cache);
     }
-    const key = `${tab}:${node.id}`;
+    const key = `${tab}:${node.id}${marks ? ":diff" : ""}`;
     const hit = cache.get(key);
     if (hit)
         return hit;
+    // Diff mode: quantities count the new side only. Removed parts are
+    // listed separately, never silently included in a total.
+    const removed = marks ? new Set([...marks].filter(([, s]) => s === "removed").map(([id]) => id)) : undefined;
+    const live = removed
+        ? { nodes: data.nodes.filter((n) => !removed.has(n.id)),
+            edges: data.edges.filter((e) => !removed.has(e.from) && !removed.has(e.to)) }
+        : data;
     let lines;
     if (tab === "needs") {
-        const roll = qtyRollup(data, node.id).sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
+        const roll = (removed?.has(node.id) ? [] : qtyRollup(live, node.id))
+            .sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
         lines = [`one ${node.id} (${node.label}) needs:`];
         if (!roll.length)
             lines.push("  (nothing below — a leaf part)");
@@ -243,6 +261,14 @@ export function detailTabLines(data, node, tab) {
             lines.push(`  … and ${roll.length - NEEDS_CAP} more (${roll.length} kinds in total)`);
         else if (roll.length)
             lines.push(`  ${roll.length} kind${roll.length === 1 ? "" : "s"} in total`);
+        if (removed?.size) {
+            const gone = qtyRollup(data, node.id).filter((r) => removed.has(r.id));
+            if (gone.length) {
+                lines.push("  removed (not counted):");
+                for (const r of gone.slice(0, NEEDS_CAP))
+                    lines.push(`  - ${r.id} (${r.label}) ×${r.qty}`);
+            }
+        }
     }
     else {
         const used = whereUsed(data, node.id);
@@ -250,19 +276,13 @@ export function detailTabLines(data, node, tab) {
         if (!used.length)
             lines.push("  (no parents — a root)");
         for (const u of used.slice(0, NEEDS_CAP))
-            lines.push(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
+            lines.push(`  ${removed?.has(u.id) ? "- " : ""}← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
         if (used.length > NEEDS_CAP)
             lines.push(`  … and ${used.length - NEEDS_CAP} more (${used.length} direct users)`);
-        // Total arriving from the roots: one unit of each root, summed.
-        let total = 0;
-        for (const r of roots(data)) {
-            if (r.id === node.id) {
-                total += 1;
-                continue;
-            }
-            total += qtyRollup(data, r.id).find((x) => x.id === node.id)?.qty ?? 0;
-        }
-        lines.push(`  total from roots: ×${total}`);
+        // Total arriving from the roots: one unit of each root, summed,
+        // removed parts excluded in diff mode.
+        const total = removed?.has(node.id) ? 0 : totalFromRoots(live, node.id);
+        lines.push(`  total from roots: ×${total}${removed?.has(node.id) ? " (removed)" : ""}`);
     }
     cache.set(key, lines);
     return lines;
@@ -372,6 +392,10 @@ function fit(s, w) {
     return out + " ".repeat(w - used);
 }
 function wrap(s, w) {
+    // Leading indent is structure (detail lists); keep it on every line.
+    const indent = /^ */.exec(s)[0];
+    if (indent && indent.length < w)
+        return wrap(s.slice(indent.length), w - indent.length).map((l) => indent + l);
     const out = [];
     let cur = "";
     for (const word of s.split(" ")) {
@@ -407,7 +431,7 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30, sel
     const node = data.nodes.find((n) => n.id === selectedId) ?? data.nodes[0];
     const tabHead = DETAIL_TABS.map((t) => (t === detailTab ? `[${t}]` : ` ${t} `)).join(" ");
     const detailLines = !narrow && node
-        ? [tabHead, ...detailTabLines(data, node, detailTab).flatMap((l) => wrap(l.trim(), rightW - 2))]
+        ? [tabHead, ...detailTabLines(data, node, detailTab, opts.marks).flatMap((l) => wrap(l.trimEnd(), rightW - 2))]
         : [];
     const tabs = VIEWS.map((v) => (v === view ? `[${v}]` : ` ${v} `)).join(" ");
     const counts = `${data.nodes.length} nodes / ${data.edges.length} edges`;
@@ -642,6 +666,57 @@ export function qtyOf(data, root, part) {
         return 1;
     return qtyRollup(data, root).find((r) => r.id === part)?.qty ?? 0;
 }
+/** Total of `id` arriving from the roots (one unit of each root, summed).
+ *  One upstream pass instead of a roll-up per root: f[id] = 1, then
+ *  f[parent] += qty * f[child] in reverse topological order; the answer
+ *  is the sum of f over roots. Measured 2026-12-13: 1000 roots over a
+ *  20k shared tree, 3.1s per-root -> 43ms single pass. */
+export function totalFromRoots(data, id) {
+    requireNode(data, id);
+    const g = csr(data);
+    const start = g.indexOf.get(id);
+    const nn = data.nodes.length;
+    // Ancestor set (including id) and each member's child count inside it.
+    const seen = new Uint8Array(nn);
+    const kidsIn = new Int32Array(nn);
+    const stack = [start];
+    seen[start] = 1;
+    const members = [];
+    while (stack.length) {
+        const v = stack.pop();
+        members.push(v);
+        for (let k = g.radjOff[v]; k < g.radjOff[v + 1]; k++) {
+            const p = g.from[g.radj[k]];
+            if (p < 0)
+                continue;
+            kidsIn[p]++;
+            if (!seen[p]) {
+                seen[p] = 1;
+                stack.push(p);
+            }
+        }
+    }
+    const f = new Float64Array(nn);
+    f[start] = 1;
+    const queue = members.filter((v) => kidsIn[v] === 0);
+    for (let qi = 0; qi < queue.length; qi++) {
+        const v = queue[qi];
+        for (let k = g.radjOff[v]; k < g.radjOff[v + 1]; k++) {
+            const e = g.radj[k];
+            const p = g.from[e];
+            if (p < 0)
+                continue;
+            f[p] += g.qty[e] * f[v];
+            if (--kidsIn[p] === 0)
+                queue.push(p);
+        }
+    }
+    let total = 0;
+    for (const v of members)
+        if (g.radjOff[v + 1] - g.radjOff[v] === 0)
+            total += f[v];
+    return total;
+}
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export function ancestors(data, id) { return walk(data, id, true); }
 /** Everything that hangs below `id` (edges walked downward). */
@@ -806,7 +881,7 @@ export function stats(data) {
 }
 const HUMAN_CAP = 30;
 function hitLines(hits, arrow, width) {
-    const lines = hits.slice(0, HUMAN_CAP).map((h) => fit(`${"  ".repeat(h.depth)}${arrow} ${h.id} (${h.label})`, width).trimEnd());
+    const lines = hits.slice(0, HUMAN_CAP).map((h) => fit(`${h.depth > PREFIX_CAP ? `… ${h.depth} ` : "  ".repeat(h.depth)}${arrow} ${h.id} (${h.label})`, width).trimEnd());
     if (hits.length > HUMAN_CAP)
         lines.push(`  … and ${hits.length - HUMAN_CAP} more (all with --json)`);
     return lines;
@@ -829,7 +904,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             const id = args[0];
             const hits = verb === "ancestors" ? ancestors(data, id) : descendants(data, id);
             if (json)
-                return JSON.stringify({ schema: 1, query: verb, id, count: hits.length, results: hits }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: hits.length, results: hits }, null, 1);
             const maxDepth = hits.reduce((m, h) => Math.max(m, h.depth), 0);
             return [
                 fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(),
@@ -842,7 +917,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             const r = findPath(data, a, b);
             if (json) {
                 return JSON.stringify({
-                    schema: 1, query: "path", from: a, to: b, path: r.path,
+                    schema: SCHEMA_VERSION, query: "path", from: a, to: b, path: r.path,
                     edges: r.path.slice(1).map((to, i) => ({ from: r.path[i], to })),
                     alternatives: r.alternatives, capped: r.capped,
                 }, null, 1);
@@ -857,7 +932,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             const { children, parents } = index(data);
             if (json) {
                 return JSON.stringify({
-                    schema: 1, query: "node", node,
+                    schema: SCHEMA_VERSION, query: "node", node,
                     parents: (parents.get(node.id) ?? []).map((e) => e.from),
                     children: (children.get(node.id) ?? []).map((e) => e.to),
                 }, null, 1);
@@ -867,21 +942,21 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
         case "search": {
             const found = searchNodes(data, args[0]);
             if (json)
-                return JSON.stringify({ schema: 1, query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
             return [...nodeLines(found, width), `${found.length} match${found.length === 1 ? "" : "es"}`].join("\n");
         }
         case "roots":
         case "leaves": {
             const found = verb === "roots" ? roots(data) : leaves(data);
             if (json)
-                return JSON.stringify({ schema: 1, query: verb, count: found.length, results: found.map(brief) }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, count: found.length, results: found.map(brief) }, null, 1);
             return [...nodeLines(found, width), `${found.length} ${verb}`].join("\n");
         }
         case "where-used": {
             const id = args[0];
             const used = whereUsed(data, id);
             if (json)
-                return JSON.stringify({ schema: 1, query: verb, id, count: used.length, results: used }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: used.length, results: used }, null, 1);
             const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
             return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
                 `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
@@ -892,7 +967,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
                 const part = opts.of;
                 const qty = qtyOf(data, id, part);
                 if (json)
-                    return JSON.stringify({ schema: 1, query: verb, id, of: part, qty }, null, 1);
+                    return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, of: part, qty }, null, 1);
                 return [
                     fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(),
                     fit(`  ${part} (${byId.get(part)?.label ?? part}) ×${qty}`, width).trimEnd(),
@@ -900,7 +975,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             }
             const roll = qtyRollup(data, id);
             if (json)
-                return JSON.stringify({ schema: 1, query: verb, id, count: roll.length, results: roll }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: roll.length, results: roll }, null, 1);
             const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}`, width).trimEnd());
             if (roll.length > HUMAN_CAP)
                 lines.push(`  … and ${roll.length - HUMAN_CAP} more (all with --json)`);
@@ -909,7 +984,7 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
         case "stats": {
             const st = stats(data);
             if (json)
-                return JSON.stringify({ schema: 1, query: "stats", ...st }, null, 1);
+                return JSON.stringify({ schema: SCHEMA_VERSION, query: "stats", ...st }, null, 1);
             return [
                 `nodes: ${st.nodes}`, `edges: ${st.edges}`, `roots: ${st.roots}`,
                 `leaves: ${st.leaves}`, `max depth: ${st.maxDepth}`, `multi-parent: ${st.multiParent}`,
@@ -1053,7 +1128,7 @@ export function diffIsEmpty(d) {
 export function runDiff(a, b, json, width = 100) {
     const d = diffData(a, b);
     if (json)
-        return JSON.stringify({ schema: 1, diff: d }, null, 1);
+        return JSON.stringify({ schema: SCHEMA_VERSION, diff: d }, null, 1);
     if (diffIsEmpty(d))
         return "no differences";
     const lines = [];
@@ -1081,9 +1156,10 @@ export function runDiff(a, b, json, width = 100) {
     return lines.join("\n");
 }
 /** Merged view of two files for display: union of nodes/edges (the newer
- *  side wins for changed entries, removed entries stay visible) plus a
- *  per-node status map. Judgement rules are diffData's, unchanged. An
- *  edge-only change marks its target node "~" unless already marked. */
+ *  side wins for changed entries, removed entries stay visible) plus
+ *  per-node and per-edge status maps. Judgement rules are diffData's,
+ *  unchanged. Marks are exact: an edge-only change marks that edge's
+ *  line (with ×old→×new), never every occurrence of the target node. */
 export function mergeDiff(a, b) {
     const d = diffData(a, b);
     const marks = new Map();
@@ -1093,9 +1169,20 @@ export function mergeDiff(a, b) {
         marks.set(n.id, "removed");
     for (const c of d.changed.nodes)
         marks.set(c.id, "changed");
-    for (const e of [...d.added.edges, ...d.removed.edges, ...d.changed.edges])
-        if (!marks.has(e.to))
-            marks.set(e.to, "changed");
+    const edgeMarks = new Map();
+    for (const e of d.added.edges)
+        edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "added" });
+    for (const e of d.removed.edges)
+        edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "removed" });
+    for (const c of d.changed.edges) {
+        const newQty = (c.fields.qty?.[1] ?? undefined);
+        const oldQty = (c.fields.qty?.[0] ?? undefined);
+        const note = c.fields.qty ? `×${oldQty ?? 1}→×${newQty ?? 1}` : undefined;
+        // The merged tree carries the new edge, so key by its new qty; when
+        // qty did not change, find the surviving edge's qty in b.
+        const qty = c.fields.qty ? newQty : b.edges.find((e) => e.from === c.from && e.to === c.to)?.qty;
+        edgeMarks.set(edgeMarkKey(c.from, c.to, qty), { status: "changed", ...(note ? { note } : {}) });
+    }
     const nodes = [...b.nodes, ...d.removed.nodes];
     const seenEdge = new Set();
     const edges = [];
@@ -1106,7 +1193,7 @@ export function mergeDiff(a, b) {
         seenEdge.add(k);
         edges.push(e);
     }
-    return { data: { nodes, edges, events: b.events, dates: b.dates }, marks };
+    return { data: { nodes, edges, events: b.events, dates: b.dates }, marks, edgeMarks };
 }
 export function parseArgs(argv) {
     const args = { view: "tree", print: false, help: false, version: false, splash: true, json: false, exitCode: false };
@@ -1374,21 +1461,41 @@ export function overlayLines(screen, overlay, top, left) {
     });
     return out;
 }
-const treeOptsOf = (s) => ({ rootId: s.rootId, reverse: s.reverse, folded: s.folded, marks: s.diffMarks });
+const treeOptsOf = (s) => ({
+    rootId: s.rootId, reverse: s.reverse,
+    folded: s.reverse ? s.foldedReverse : s.foldedForward,
+    marks: s.diffMarks, edgeMarks: s.diffEdgeMarks,
+});
 const modelKeyOf = (s) => `${s.view}|${s.rootId ?? ""}|${s.reverse}|${s.foldVersion}|${s.diffMarks ? "diff" : ""}`;
+// Single-entry cache keyed by identity (data + the state fields that
+// shape the lines). Navigation keys build the new model inside the
+// reducer; the shell's ctx() then asks again — same tuple, same model,
+// no second 100k-node build. Identity, not the string key: a key that
+// forgot a field must not make this cache lie (the differential test
+// holds the string key honest).
+let modelMemo;
 export function viewModel(data, s) {
+    const m = modelMemo;
+    if (m && m.data === data && m.view === s.view && m.rootId === s.rootId && m.reverse === s.reverse &&
+        m.foldedForward === s.foldedForward && m.foldedReverse === s.foldedReverse &&
+        m.diffMarks === s.diffMarks && m.diffEdgeMarks === s.diffEdgeMarks)
+        return m.model;
     const lines = viewLines(data, s.view, treeOptsOf(s));
     const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
-    return { key: modelKeyOf(s), lines, order: orderFromLines(lines), rows };
+    const model = { key: modelKeyOf(s), lines, order: orderFromLines(lines), rows };
+    modelMemo = { data, view: s.view, rootId: s.rootId, reverse: s.reverse,
+        foldedForward: s.foldedForward, foldedReverse: s.foldedReverse,
+        diffMarks: s.diffMarks, diffEdgeMarks: s.diffEdgeMarks, model };
+    return model;
 }
 function modelFor(s, ctx) {
     return ctx.model && ctx.model.key === modelKeyOf(s) ? ctx.model : viewModel(ctx.data, s);
 }
-export function initialUiState(data, view, diffMarks) {
+export function initialUiState(data, view, diffMarks, diffEdgeMarks) {
     const s = {
         view, selRow: 0, selectedId: undefined, rootId: undefined, reverse: false,
-        navStack: [], folded: new Set(), foldVersion: 0, mode: "main", menuCursor: 0,
-        promptText: "", searchTerm: "", status: "", detailTab: "detail", diffMarks,
+        navStack: [], foldedForward: new Set(), foldedReverse: new Set(), foldVersion: 0, mode: "main", menuCursor: 0,
+        promptText: "", searchTerm: "", status: "", detailTab: "detail", diffMarks, diffEdgeMarks,
         effect: "none", importPath: undefined,
     };
     const m = viewModel(data, s);
@@ -1400,8 +1507,8 @@ export function initialUiState(data, view, diffMarks) {
  *  the first node row, status naming the file. Pure; data swap is shell's. */
 export function applyImport(s, data, path) {
     const next = {
-        ...s, rootId: undefined, reverse: false, navStack: [], folded: new Set(),
-        foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined, diffMarks: undefined,
+        ...s, rootId: undefined, reverse: false, navStack: [], foldedForward: new Set(), foldedReverse: new Set(),
+        foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined, diffMarks: undefined, diffEdgeMarks: undefined,
         status: `loaded: ${path} (${data.nodes.length} nodes)`,
     };
     const m = viewModel(data, next);
@@ -1559,13 +1666,10 @@ export function step(s0, key, ctx) {
     }
     if (key === "\x7f" || key === "\x08") {
         const prev = s.navStack[s.navStack.length - 1];
-        if (prev) {
-            const next = gotoNav({ ...s, navStack: s.navStack.slice(0, -1) }, ctx, prev, false);
-            return { ...next, status: next.rootId ? `root: ${next.rootId}` : "root: (all)" };
-        }
-        if (s.rootId || s.reverse)
-            return { ...gotoNav(s, ctx, { rootId: undefined, reverse: false }, false), status: "root: (all)" };
-        return unhandled;
+        if (!prev)
+            return unhandled;
+        const next = gotoNav({ ...s, navStack: s.navStack.slice(0, -1) }, ctx, prev, false);
+        return { ...next, status: next.rootId ? `root: ${next.rootId}` : "root: (all)" };
     }
     if (key === "u") {
         if (!s.selectedId)
@@ -1576,15 +1680,21 @@ export function step(s0, key, ctx) {
     if (key === "z" || key === " ") {
         if (!s.selectedId)
             return unhandled;
-        const folded = new Set(s.folded);
+        const folded = new Set(s.reverse ? s.foldedReverse : s.foldedForward);
         if (folded.has(s.selectedId))
             folded.delete(s.selectedId);
         else
             folded.add(s.selectedId);
-        return {
-            ...s, folded, foldVersion: s.foldVersion + 1,
+        const next = {
+            ...s,
+            ...(s.reverse ? { foldedReverse: folded } : { foldedForward: folded }),
+            foldVersion: s.foldVersion + 1,
             status: folded.has(s.selectedId) ? `folded: ${s.selectedId}` : `unfolded: ${s.selectedId}`,
         };
+        // Folding shrinks lines above a deep occurrence of the selected node;
+        // resync row+id against the new lines or the selection drifts.
+        const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
+        return { ...next, selRow: t.selRow, selectedId: t.selectedId };
     }
     if (key === "[" || key === "]") {
         const i = DETAIL_TABS.indexOf(s.detailTab);
@@ -1618,9 +1728,9 @@ export function stepMouse(s0, btn, x, y, ctx) {
         return openMenu(s);
     return s;
 }
-function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "") {
+function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "", diffEdgeMarks) {
     let data = initialData;
-    let state = { ...initialUiState(data, initial, diffMarks), status: diffStatus };
+    let state = { ...initialUiState(data, initial, diffMarks, diffEdgeMarks), status: diffStatus };
     // View model cache: rebuilt only when data identity or view shape changes.
     let modelCache;
     const ctx = () => {
@@ -1820,7 +1930,7 @@ function loadChecked(path, json) {
     const problems = validate(data);
     if (problems.length) {
         if (json)
-            console.log(JSON.stringify({ schema: 1, ok: false, source: path, problems }, null, 1));
+            console.log(JSON.stringify({ schema: SCHEMA_VERSION, ok: false, source: path, problems }, null, 1));
         else
             console.error(formatProblems(problems, path));
         return undefined;
@@ -1859,14 +1969,15 @@ function main(argv) {
         if (!args.json && !args.exitCode && process.env.TERM !== "dumb" && (args.print || process.stdout.isTTY)) {
             // Merged tree with + / - / ~ marks: printed with --print, browsed
             // in the TUI otherwise. --json / --exit-code keep the report form.
-            const { data: merged, marks } = mergeDiff(a, b);
+            const { data: merged, marks, edgeMarks } = mergeDiff(a, b);
             if (args.print) {
-                console.log(treeLines(merged, { marks }).map((l) => l.text).join("\n"));
+                console.log(treeLines(merged, { marks, edgeMarks }).map((l) => l.text).join("\n"));
                 return 0;
             }
             const status = diffIsEmpty(d) ? "diff: no differences"
-                : `diff: +${d.added.nodes.length} -${d.removed.nodes.length} ~${d.changed.nodes.length} nodes (marks in tree)`;
-            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, (args.theme ?? process.env.KEIFU_THEME) === "hc", marks, status);
+                : `diff: +${d.added.nodes.length} -${d.removed.nodes.length} ~${d.changed.nodes.length} nodes, ` +
+                    `+${d.added.edges.length} -${d.removed.edges.length} ~${d.changed.edges.length} edges (marks in tree)`;
+            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, (args.theme ?? process.env.KEIFU_THEME) === "hc", marks, status, edgeMarks);
             return 0;
         }
         console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
@@ -1897,7 +2008,7 @@ function main(argv) {
     if (args.json) {
         const lines = viewLines(data, args.view);
         console.log(JSON.stringify({
-            schema: 1,
+            schema: SCHEMA_VERSION,
             view: args.view,
             count: lines.length,
             lines: lines.map((l) => ({ text: l.text, ...(l.nodeId ? { nodeId: l.nodeId } : {}), ...(l.status ? { status: l.status } : {}) })),
@@ -1907,7 +2018,17 @@ function main(argv) {
     console.log(render(data, args.view));
     return 0;
 }
-// Run only as a CLI, not when imported by tests.
-if (typeof process !== "undefined" && process.argv[1] && /keifu-tui(\.js)?$/.test(process.argv[1])) {
+// Run only as a CLI, not when imported (tests, /core consumers, wrappers
+// with lookalike names): compare the real path of argv[1] to this module.
+const isMain = (() => {
+    try {
+        return typeof process !== "undefined" && !!process.argv[1] &&
+            import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+    }
+    catch {
+        return false;
+    }
+})();
+if (isMain) {
     process.exitCode = main(process.argv.slice(2));
 }

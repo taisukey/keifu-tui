@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-export declare const VERSION = "0.10.0";
+export declare const VERSION = "0.10.1";
+/** Version of the --json answer shapes; keifu-mcp checks it at startup. */
+export declare const SCHEMA_VERSION = 1;
 export interface KeifuNode {
     id: string;
     label: string;
@@ -50,12 +52,22 @@ export interface FrameLine {
 /** Tree lines. A shared node (several parents) is expanded once; later
  *  occurrences are reference lines, so a shared-part DAG stays linear
  *  instead of expanding every path. */
+/** Per-edge diff mark; `note` carries the qty change ("×2→×1"). */
+export interface EdgeMark {
+    status: DiffStatus;
+    note?: string;
+}
 export interface TreeOptions {
     rootId?: string;
     reverse?: boolean;
     folded?: ReadonlySet<string>;
+    /** Node marks (+/-/~/), keyed by node id. */
     marks?: ReadonlyMap<string, DiffStatus>;
+    /** Edge marks, keyed by edgeMarkKey(from, to, qty) so parallel edges
+     *  with different quantities stay distinct. */
+    edgeMarks?: ReadonlyMap<string, EdgeMark>;
 }
+export declare const edgeMarkKey: (from: string, to: string, qty?: number) => string;
 export declare function treeLines(data: KeifuData, opts?: TreeOptions): FrameLine[];
 export declare function listLines(data: KeifuData): FrameLine[];
 export declare function timelineLines(data: KeifuData): FrameLine[];
@@ -68,7 +80,7 @@ export declare function render(data: KeifuData, view: View): string;
 export declare function detail(data: KeifuData, node: KeifuNode): string;
 export type DetailTab = "detail" | "needs" | "used-by";
 export declare const DETAIL_TABS: DetailTab[];
-export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab): string[];
+export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab, marks?: ReadonlyMap<string, DiffStatus>): string[];
 /** View body as lines, each node line carrying its node id for selection. */
 export declare function viewLines(data: KeifuData, view: View, opts?: TreeOptions): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
@@ -141,6 +153,12 @@ export declare function qtyRollup(data: KeifuData, id: string): {
 }[];
 /** How many of `part` one unit of `root` needs (0 when unreachable, 1 for itself). */
 export declare function qtyOf(data: KeifuData, root: string, part: string): number;
+/** Total of `id` arriving from the roots (one unit of each root, summed).
+ *  One upstream pass instead of a roll-up per root: f[id] = 1, then
+ *  f[parent] += qty * f[child] in reverse topological order; the answer
+ *  is the sum of f over roots. Measured 2026-12-13: 1000 roots over a
+ *  20k shared tree, 3.1s per-root -> 43ms single pass. */
+export declare function totalFromRoots(data: KeifuData, id: string): number;
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export declare function ancestors(data: KeifuData, id: string): QueryHit[];
 /** Everything that hangs below `id` (edges walked downward). */
@@ -213,12 +231,14 @@ export declare function diffData(a: KeifuData, b: KeifuData): Diff;
 export declare function diffIsEmpty(d: Diff): boolean;
 export declare function runDiff(a: KeifuData, b: KeifuData, json: boolean, width?: number): string;
 /** Merged view of two files for display: union of nodes/edges (the newer
- *  side wins for changed entries, removed entries stay visible) plus a
- *  per-node status map. Judgement rules are diffData's, unchanged. An
- *  edge-only change marks its target node "~" unless already marked. */
+ *  side wins for changed entries, removed entries stay visible) plus
+ *  per-node and per-edge status maps. Judgement rules are diffData's,
+ *  unchanged. Marks are exact: an edge-only change marks that edge's
+ *  line (with ×old→×new), never every occurrence of the target node. */
 export declare function mergeDiff(a: KeifuData, b: KeifuData): {
     data: KeifuData;
     marks: Map<string, DiffStatus>;
+    edgeMarks: Map<string, EdgeMark>;
 };
 interface Args {
     file?: string;
@@ -272,8 +292,11 @@ export interface UiState {
     /** u: where-used tree (walk parents). */
     reverse: boolean;
     navStack: NavState[];
-    /** z: folded node ids. Cloned on toggle; never mutated in place. */
-    folded: ReadonlySet<string>;
+    /** z: folded node ids, one set per tree direction — folding in the
+     *  where-used tree must not fold the downward tree. Cloned on toggle;
+     *  never mutated in place. */
+    foldedForward: ReadonlySet<string>;
+    foldedReverse: ReadonlySet<string>;
     foldVersion: number;
     mode: UiMode;
     /** Index into MENU_ITEMS. */
@@ -286,6 +309,7 @@ export interface UiState {
     detailTab: DetailTab;
     /** Diff display marks (+/-/~/), when opened via --diff in a TTY. */
     diffMarks: ReadonlyMap<string, DiffStatus> | undefined;
+    diffEdgeMarks: ReadonlyMap<string, EdgeMark> | undefined;
     effect: UiEffect;
     /** Set when effect is "import": the path the shell should load. */
     importPath: string | undefined;
@@ -305,7 +329,7 @@ export interface UiCtx {
     model?: UiModel;
 }
 export declare function viewModel(data: KeifuData, s: UiState): UiModel;
-export declare function initialUiState(data: KeifuData, view: View, diffMarks?: ReadonlyMap<string, DiffStatus>): UiState;
+export declare function initialUiState(data: KeifuData, view: View, diffMarks?: ReadonlyMap<string, DiffStatus>, diffEdgeMarks?: ReadonlyMap<string, EdgeMark>): UiState;
 /** After the shell loads an imported file: fresh navigation, selection on
  *  the first node row, status naming the file. Pure; data swap is shell's. */
 export declare function applyImport(s: UiState, data: KeifuData, path: string): UiState;

@@ -21,7 +21,7 @@
 
 **The terminal layer for [keifu](https://github.com/taisukey/keifu).**
 
-keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
+keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the terminal renderer: to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
 Written in TypeScript. Zero runtime dependencies. One file, 23.9 KB gzipped.
 

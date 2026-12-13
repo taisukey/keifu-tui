@@ -15,7 +15,7 @@
 import { readFileSync, openSync } from "node:fs";
 import { ReadStream } from "node:tty";
 import { homedir } from "node:os";
-export const VERSION = "0.9.0";
+export const VERSION = "0.10.0";
 export const VIEWS = ["tree", "list", "timeline", "graph"];
 // ---------- data helpers ----------
 const indexCache = new WeakMap();
@@ -102,24 +102,26 @@ export function treeLines(data, opts = {}) {
     while (stack.length) {
         const { node, prefix, isLast, isRoot, suffix, depth } = stack.pop();
         const head = isRoot ? "" : `${prefix}${isLast ? "└─ " : "├─ "}`;
+        const st = opts.marks?.get(node.id);
+        const mark = st ? `${st === "added" ? "+" : st === "removed" ? "-" : "~"} ` : "";
         const kids = nextEdges(node.id);
         if (expanded.has(node.id)) {
-            out.push({ text: `${head}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth });
+            out.push({ text: `${head}${mark}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
             continue;
         }
         expanded.add(node.id);
         if (opts.folded?.has(node.id) && kids.length) {
-            out.push({ text: `${head}${label(node)}${suffix} ▸ (${kids.length} folded)`, nodeId: node.id, depth });
+            out.push({ text: `${head}${mark}${label(node)}${suffix} ▸ (${kids.length} folded)`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
             continue;
         }
-        out.push({ text: `${head}${label(node)}${suffix}`, nodeId: node.id, depth });
+        out.push({ text: `${head}${mark}${label(node)}${suffix}`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
         const childPrefix = isRoot ? "" : `${prefix}${isLast ? "   " : "│  "}`;
         const items = [];
         kids.forEach((e, i) => {
             const c = byId.get(nextId(e));
             if (!c)
                 return;
-            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: opts.reverse ? "" : edgeSuffix(e), depth: depth + 1 });
+            items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix: edgeSuffix(e), depth: depth + 1 });
         });
         stack.push(...items.reverse());
     }
@@ -213,6 +215,57 @@ export function detail(data, node) {
     if (kids.length)
         lines.push(`  children: ${kids.map((e) => `${name(e.to)}${edgeSuffix(e)}`).join(", ")}`);
     return lines.join("\n");
+}
+export const DETAIL_TABS = ["detail", "needs", "used-by"];
+const NEEDS_CAP = 12;
+const tabCache = new WeakMap();
+export function detailTabLines(data, node, tab) {
+    if (tab === "detail")
+        return detail(data, node).split("\n");
+    let cache = tabCache.get(data);
+    if (!cache) {
+        cache = new Map();
+        tabCache.set(data, cache);
+    }
+    const key = `${tab}:${node.id}`;
+    const hit = cache.get(key);
+    if (hit)
+        return hit;
+    let lines;
+    if (tab === "needs") {
+        const roll = qtyRollup(data, node.id).sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
+        lines = [`one ${node.id} (${node.label}) needs:`];
+        if (!roll.length)
+            lines.push("  (nothing below — a leaf part)");
+        for (const r of roll.slice(0, NEEDS_CAP))
+            lines.push(`  ${r.id} (${r.label}) ×${r.qty}`);
+        if (roll.length > NEEDS_CAP)
+            lines.push(`  … and ${roll.length - NEEDS_CAP} more (${roll.length} kinds in total)`);
+        else if (roll.length)
+            lines.push(`  ${roll.length} kind${roll.length === 1 ? "" : "s"} in total`);
+    }
+    else {
+        const used = whereUsed(data, node.id);
+        lines = [`${node.id} (${node.label}) is used by:`];
+        if (!used.length)
+            lines.push("  (no parents — a root)");
+        for (const u of used.slice(0, NEEDS_CAP))
+            lines.push(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
+        if (used.length > NEEDS_CAP)
+            lines.push(`  … and ${used.length - NEEDS_CAP} more (${used.length} direct users)`);
+        // Total arriving from the roots: one unit of each root, summed.
+        let total = 0;
+        for (const r of roots(data)) {
+            if (r.id === node.id) {
+                total += 1;
+                continue;
+            }
+            total += qtyRollup(data, r.id).find((x) => x.id === node.id)?.qty ?? 0;
+        }
+        lines.push(`  total from roots: ×${total}`);
+    }
+    cache.set(key, lines);
+    return lines;
 }
 // ---------- TUI frame (paned, OpenCode-style layout) ----------
 /** View body as lines, each node line carrying its node id for selection. */
@@ -338,7 +391,7 @@ function wrap(s, w) {
         out.push(cur);
     return out;
 }
-export function buildFrame(data, view, selectedId, width = 100, height = 30, selectedRow, opts = {}, pre) {
+export function buildFrame(data, view, selectedId, width = 100, height = 30, selectedRow, opts = {}, pre, detailTab = "detail") {
     const w = Math.max(24, width);
     const narrow = w < 56;
     const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
@@ -352,7 +405,10 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30, sel
         start = selIdx - bodyH + 1;
     const visible = lines.slice(start, start + bodyH);
     const node = data.nodes.find((n) => n.id === selectedId) ?? data.nodes[0];
-    const detailLines = !narrow && node ? detail(data, node).split("\n").flatMap((l) => wrap(l.trim(), rightW - 2)) : [];
+    const tabHead = DETAIL_TABS.map((t) => (t === detailTab ? `[${t}]` : ` ${t} `)).join(" ");
+    const detailLines = !narrow && node
+        ? [tabHead, ...detailTabLines(data, node, detailTab).flatMap((l) => wrap(l.trim(), rightW - 2))]
+        : [];
     const tabs = VIEWS.map((v) => (v === view ? `[${v}]` : ` ${v} `)).join(" ");
     const counts = `${data.nodes.length} nodes / ${data.edges.length} edges`;
     const header = fit(` ●─◉  ${tabs}`, w - visLen(counts) - 1) + " " + counts;
@@ -362,11 +418,11 @@ export function buildFrame(data, view, selectedId, width = 100, height = 30, sel
     const rows = Array.from({ length: bodyH }, (_, i) => {
         const l = visible[i];
         const r = detailLines[i] ?? "";
-        return { left: fit(l ? " " + (l.text.length > leftW * 3 ? l.text.slice(0, leftW * 3) : l.text) : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId };
+        return { left: fit(l ? " " + (l.text.length > leftW * 3 ? l.text.slice(0, leftW * 3) : l.text) : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId, ...(l?.status ? { status: l.status } : {}) };
     });
     const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
     const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
-    const footer = fit(` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
+    const footer = fit(` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · [ ] pane · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
     return { header, top: topBuilt, rows, bottom, footer, leftW };
 }
 /** The full screen with the menu open, as plain text (no escape codes). */
@@ -377,8 +433,8 @@ export function renderMenuFrame(data, view, selectedId, cursor, width = 100, hei
     return overlayLines(lines, padded, 1, 1).join("\n");
 }
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
-export function renderFrame(data, view, selectedId, width = 100, height = 30) {
-    const f = buildFrame(data, view, selectedId, width, height);
+export function renderFrame(data, view, selectedId, width = 100, height = 30, detailTab = "detail", opts = {}) {
+    const f = buildFrame(data, view, selectedId, width, height, undefined, opts, undefined, detailTab);
     return [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer].join("\n");
 }
 // ---------- splash (experiment 4: startup logo animation) ----------
@@ -578,6 +634,14 @@ export function qtyRollup(data, id) {
     }
     return out.sort((a, b) => a.id.localeCompare(b.id));
 }
+/** How many of `part` one unit of `root` needs (0 when unreachable, 1 for itself). */
+export function qtyOf(data, root, part) {
+    requireNode(data, root);
+    requireNode(data, part);
+    if (root === part)
+        return 1;
+    return qtyRollup(data, root).find((r) => r.id === part)?.qty ?? 0;
+}
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export function ancestors(data, id) { return walk(data, id, true); }
 /** Everything that hangs below `id` (edges walked downward). */
@@ -756,7 +820,7 @@ function nodeLines(nodes, width) {
 /** Run one query verb and format the answer. Throws on an unknown id.
  *  Human output never exceeds `width` columns and folds long lists;
  *  JSON output is never truncated. */
-export function runQuery(data, verb, args, json, width = 100) {
+export function runQuery(data, verb, args, json, width = 100, opts = {}) {
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
     const brief = (n) => ({ id: n.id, label: n.label, ...(n.meta?.code ? { code: n.meta.code } : {}) });
     switch (verb) {
@@ -765,7 +829,7 @@ export function runQuery(data, verb, args, json, width = 100) {
             const id = args[0];
             const hits = verb === "ancestors" ? ancestors(data, id) : descendants(data, id);
             if (json)
-                return JSON.stringify({ query: verb, id, count: hits.length, results: hits }, null, 1);
+                return JSON.stringify({ schema: 1, query: verb, id, count: hits.length, results: hits }, null, 1);
             const maxDepth = hits.reduce((m, h) => Math.max(m, h.depth), 0);
             return [
                 fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(),
@@ -778,7 +842,7 @@ export function runQuery(data, verb, args, json, width = 100) {
             const r = findPath(data, a, b);
             if (json) {
                 return JSON.stringify({
-                    query: "path", from: a, to: b, path: r.path,
+                    schema: 1, query: "path", from: a, to: b, path: r.path,
                     edges: r.path.slice(1).map((to, i) => ({ from: r.path[i], to })),
                     alternatives: r.alternatives, capped: r.capped,
                 }, null, 1);
@@ -793,7 +857,7 @@ export function runQuery(data, verb, args, json, width = 100) {
             const { children, parents } = index(data);
             if (json) {
                 return JSON.stringify({
-                    query: "node", node,
+                    schema: 1, query: "node", node,
                     parents: (parents.get(node.id) ?? []).map((e) => e.from),
                     children: (children.get(node.id) ?? []).map((e) => e.to),
                 }, null, 1);
@@ -803,30 +867,40 @@ export function runQuery(data, verb, args, json, width = 100) {
         case "search": {
             const found = searchNodes(data, args[0]);
             if (json)
-                return JSON.stringify({ query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
+                return JSON.stringify({ schema: 1, query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
             return [...nodeLines(found, width), `${found.length} match${found.length === 1 ? "" : "es"}`].join("\n");
         }
         case "roots":
         case "leaves": {
             const found = verb === "roots" ? roots(data) : leaves(data);
             if (json)
-                return JSON.stringify({ query: verb, count: found.length, results: found.map(brief) }, null, 1);
+                return JSON.stringify({ schema: 1, query: verb, count: found.length, results: found.map(brief) }, null, 1);
             return [...nodeLines(found, width), `${found.length} ${verb}`].join("\n");
         }
         case "where-used": {
             const id = args[0];
             const used = whereUsed(data, id);
             if (json)
-                return JSON.stringify({ query: verb, id, count: used.length, results: used }, null, 1);
+                return JSON.stringify({ schema: 1, query: verb, id, count: used.length, results: used }, null, 1);
             const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
             return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
                 `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
         }
         case "qty": {
             const id = args[0];
+            if (opts.of !== undefined) {
+                const part = opts.of;
+                const qty = qtyOf(data, id, part);
+                if (json)
+                    return JSON.stringify({ schema: 1, query: verb, id, of: part, qty }, null, 1);
+                return [
+                    fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(),
+                    fit(`  ${part} (${byId.get(part)?.label ?? part}) ×${qty}`, width).trimEnd(),
+                ].join("\n");
+            }
             const roll = qtyRollup(data, id);
             if (json)
-                return JSON.stringify({ query: verb, id, count: roll.length, results: roll }, null, 1);
+                return JSON.stringify({ schema: 1, query: verb, id, count: roll.length, results: roll }, null, 1);
             const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}`, width).trimEnd());
             if (roll.length > HUMAN_CAP)
                 lines.push(`  … and ${roll.length - HUMAN_CAP} more (all with --json)`);
@@ -835,7 +909,7 @@ export function runQuery(data, verb, args, json, width = 100) {
         case "stats": {
             const st = stats(data);
             if (json)
-                return JSON.stringify({ query: "stats", ...st }, null, 1);
+                return JSON.stringify({ schema: 1, query: "stats", ...st }, null, 1);
             return [
                 `nodes: ${st.nodes}`, `edges: ${st.edges}`, `roots: ${st.roots}`,
                 `leaves: ${st.leaves}`, `max depth: ${st.maxDepth}`, `multi-parent: ${st.multiParent}`,
@@ -979,7 +1053,7 @@ export function diffIsEmpty(d) {
 export function runDiff(a, b, json, width = 100) {
     const d = diffData(a, b);
     if (json)
-        return JSON.stringify({ diff: d }, null, 1);
+        return JSON.stringify({ schema: 1, diff: d }, null, 1);
     if (diffIsEmpty(d))
         return "no differences";
     const lines = [];
@@ -1006,6 +1080,34 @@ export function runDiff(a, b, json, width = 100) {
     lines.push(`${total} change${total === 1 ? "" : "s"}`);
     return lines.join("\n");
 }
+/** Merged view of two files for display: union of nodes/edges (the newer
+ *  side wins for changed entries, removed entries stay visible) plus a
+ *  per-node status map. Judgement rules are diffData's, unchanged. An
+ *  edge-only change marks its target node "~" unless already marked. */
+export function mergeDiff(a, b) {
+    const d = diffData(a, b);
+    const marks = new Map();
+    for (const n of d.added.nodes)
+        marks.set(n.id, "added");
+    for (const n of d.removed.nodes)
+        marks.set(n.id, "removed");
+    for (const c of d.changed.nodes)
+        marks.set(c.id, "changed");
+    for (const e of [...d.added.edges, ...d.removed.edges, ...d.changed.edges])
+        if (!marks.has(e.to))
+            marks.set(e.to, "changed");
+    const nodes = [...b.nodes, ...d.removed.nodes];
+    const seenEdge = new Set();
+    const edges = [];
+    for (const e of [...b.edges, ...d.removed.edges]) {
+        const k = `${e.from}\0${e.to}\0${e.qty ?? ""}\0${e.label ?? ""}\0${e.type ?? ""}\0${e.day ?? ""}`;
+        if (seenEdge.has(k))
+            continue;
+        seenEdge.add(k);
+        edges.push(e);
+    }
+    return { data: { nodes, edges, events: b.events, dates: b.dates }, marks };
+}
 export function parseArgs(argv) {
     const args = { view: "tree", print: false, help: false, version: false, splash: true, json: false, exitCode: false };
     for (let i = 0; i < argv.length; i++) {
@@ -1028,6 +1130,15 @@ export function parseArgs(argv) {
                 throw new Error(`--query ${verb} needs ${need} argument(s)`);
             args.query = { verb, args: qargs };
             i += need;
+            if (argv[i + 1] === "--of") {
+                if (verb !== "qty")
+                    throw new Error("--of only goes with --query qty <root> --of <part>");
+                const part = argv[i + 2];
+                if (!part || part.startsWith("--"))
+                    throw new Error("--of needs a part id: --query qty <root> --of <part>");
+                args.query.of = part;
+                i += 2;
+            }
         }
         else if (a === "--diff") {
             const [fa, fb] = [argv[i + 1], argv[i + 2]];
@@ -1076,10 +1187,13 @@ Usage:
   keifu-tui <data.json> --query <verb> [args] [--json]
     verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
            search <term> | roots | leaves | stats
-           where-used <id> | qty <id>  (direct users / quantity roll-up)
+           where-used <id> | qty <id> [--of <part>]
+             (direct users / quantity roll-up / one part's count)
     --json also shapes --print output. Queries are read-only.
-  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code]
+  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code] [--print]
     Show added / removed / changed nodes and edges. Read-only.
+    In a terminal it opens the merged tree with + / - / ~ marks;
+    --print shows the same marked tree as plain text.
     --exit-code makes --diff exit 1 when there are differences.
   keifu-tui --completions bash|zsh|fish
   keifu-tui --version
@@ -1102,6 +1216,7 @@ Keys (interactive TUI):
   /           search           n          next match
   Enter       re-root here     Backspace  back to all roots
   u           where-used tree  z / Space  fold / unfold
+  [ / ]       right pane: detail / needs / used-by
   s           replay splash    h          help
   q           quit
 
@@ -1213,6 +1328,7 @@ export const HELP_LINES = [
     "│  Enter / Bksp    re-root / back    │",
     "│  u               where-used tree   │",
     "│  z / Space       fold / unfold     │",
+    "│  [ / ]           detail/needs/used │",
     "│  m, click mark   open the menu     │",
     "│  s               replay splash     │",
     "│  wheel           scroll selection  │",
@@ -1258,8 +1374,8 @@ export function overlayLines(screen, overlay, top, left) {
     });
     return out;
 }
-const treeOptsOf = (s) => ({ rootId: s.rootId, reverse: s.reverse, folded: s.folded });
-const modelKeyOf = (s) => `${s.view}|${s.rootId ?? ""}|${s.reverse}|${s.foldVersion}`;
+const treeOptsOf = (s) => ({ rootId: s.rootId, reverse: s.reverse, folded: s.folded, marks: s.diffMarks });
+const modelKeyOf = (s) => `${s.view}|${s.rootId ?? ""}|${s.reverse}|${s.foldVersion}|${s.diffMarks ? "diff" : ""}`;
 export function viewModel(data, s) {
     const lines = viewLines(data, s.view, treeOptsOf(s));
     const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
@@ -1268,11 +1384,12 @@ export function viewModel(data, s) {
 function modelFor(s, ctx) {
     return ctx.model && ctx.model.key === modelKeyOf(s) ? ctx.model : viewModel(ctx.data, s);
 }
-export function initialUiState(data, view) {
+export function initialUiState(data, view, diffMarks) {
     const s = {
         view, selRow: 0, selectedId: undefined, rootId: undefined, reverse: false,
         navStack: [], folded: new Set(), foldVersion: 0, mode: "main", menuCursor: 0,
-        promptText: "", searchTerm: "", status: "", effect: "none", importPath: undefined,
+        promptText: "", searchTerm: "", status: "", detailTab: "detail", diffMarks,
+        effect: "none", importPath: undefined,
     };
     const m = viewModel(data, s);
     s.selRow = m.rows[0] ?? 0;
@@ -1284,7 +1401,7 @@ export function initialUiState(data, view) {
 export function applyImport(s, data, path) {
     const next = {
         ...s, rootId: undefined, reverse: false, navStack: [], folded: new Set(),
-        foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined,
+        foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined, diffMarks: undefined,
         status: `loaded: ${path} (${data.nodes.length} nodes)`,
     };
     const m = viewModel(data, next);
@@ -1469,6 +1586,11 @@ export function step(s0, key, ctx) {
             status: folded.has(s.selectedId) ? `folded: ${s.selectedId}` : `unfolded: ${s.selectedId}`,
         };
     }
+    if (key === "[" || key === "]") {
+        const i = DETAIL_TABS.indexOf(s.detailTab);
+        const detailTab = DETAIL_TABS[(i + (key === "]" ? 1 : DETAIL_TABS.length - 1)) % DETAIL_TABS.length];
+        return { ...s, detailTab, status: `pane: ${detailTab}` };
+    }
     if (key === "n" && s.searchTerm)
         return findNext(s, ctx, s.searchTerm, s.selRow);
     return unhandled;
@@ -1496,9 +1618,9 @@ export function stepMouse(s0, btn, x, y, ctx) {
         return openMenu(s);
     return s;
 }
-function interactive(initialData, initial, splash = true, color = true, hc = false) {
+function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "") {
     let data = initialData;
-    let state = initialUiState(data, initial);
+    let state = { ...initialUiState(data, initial, diffMarks), status: diffStatus };
     // View model cache: rebuilt only when data identity or view shape changes.
     let modelCache;
     const ctx = () => {
@@ -1507,7 +1629,7 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
         return { data, model: modelCache.model };
     };
     const out = process.stdout;
-    const colorRange = (line, start, w) => {
+    const colorRange = (line, start, w, code) => {
         let col = 0;
         let res = "";
         let open = false;
@@ -1515,7 +1637,7 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
             const cw = charWidth(ch.codePointAt(0));
             const inR = col >= start && col < start + w;
             if (inR && !open) {
-                res += !color ? "\x1b[7m" : hc ? "\x1b[43m\x1b[30m\x1b[1m" : "\x1b[48;5;24m\x1b[97m";
+                res += code ?? (!color ? "\x1b[7m" : hc ? "\x1b[43m\x1b[30m\x1b[1m" : "\x1b[48;5;24m\x1b[97m");
                 open = true;
             }
             if (!inR && open) {
@@ -1532,7 +1654,7 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     const draw = () => {
         const W = out.columns ?? 100;
         const c = ctx();
-        const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model);
+        const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model, state.detailTab);
         // Compose PLAIN lines first, overlay second, colour last: splicing a line
         // that already carries escape codes miscounts its display width and the
         // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -1558,6 +1680,15 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
             lines[lines.length - 1] = fit(` ${state.status}`, W);
         if (color)
             lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
+        if (color && state.mode === "main") {
+            const code = { added: "\x1b[32m", removed: "\x1b[31m", changed: "\x1b[33m" };
+            f.rows.forEach((r, i) => {
+                if (!r.status || r.selected)
+                    return;
+                // hc keeps its single accent: bold carries the mark instead of hue.
+                lines[i + 2] = colorRange(lines[i + 2], 1, f.leftW, hc ? "\x1b[1m" : code[r.status]);
+            });
+        }
         if (state.mode === "menu") {
             const menuRowIdx = state.menuCursor + 2;
             if (lines[menuRowIdx])
@@ -1689,7 +1820,7 @@ function loadChecked(path, json) {
     const problems = validate(data);
     if (problems.length) {
         if (json)
-            console.log(JSON.stringify({ ok: false, source: path, problems }, null, 1));
+            console.log(JSON.stringify({ schema: 1, ok: false, source: path, problems }, null, 1));
         else
             console.error(formatProblems(problems, path));
         return undefined;
@@ -1724,8 +1855,22 @@ function main(argv) {
         const b = loadChecked(args.diff[1], args.json);
         if (!b)
             return 1;
+        const d = diffData(a, b);
+        if (!args.json && !args.exitCode && process.env.TERM !== "dumb" && (args.print || process.stdout.isTTY)) {
+            // Merged tree with + / - / ~ marks: printed with --print, browsed
+            // in the TUI otherwise. --json / --exit-code keep the report form.
+            const { data: merged, marks } = mergeDiff(a, b);
+            if (args.print) {
+                console.log(treeLines(merged, { marks }).map((l) => l.text).join("\n"));
+                return 0;
+            }
+            const status = diffIsEmpty(d) ? "diff: no differences"
+                : `diff: +${d.added.nodes.length} -${d.removed.nodes.length} ~${d.changed.nodes.length} nodes (marks in tree)`;
+            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, (args.theme ?? process.env.KEIFU_THEME) === "hc", marks, status);
+            return 0;
+        }
         console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
-        return args.exitCode && !diffIsEmpty(diffData(a, b)) ? 1 : 0;
+        return args.exitCode && !diffIsEmpty(d) ? 1 : 0;
     }
     if (!args.file) {
         console.log(HELP);
@@ -1736,7 +1881,7 @@ function main(argv) {
         return 1;
     if (args.query) {
         try {
-            console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100));
+            console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100, { of: args.query.of }));
             return 0;
         }
         catch (e) {
@@ -1752,9 +1897,10 @@ function main(argv) {
     if (args.json) {
         const lines = viewLines(data, args.view);
         console.log(JSON.stringify({
+            schema: 1,
             view: args.view,
             count: lines.length,
-            lines: lines.map((l) => ({ text: l.text, ...(l.nodeId ? { nodeId: l.nodeId } : {}) })),
+            lines: lines.map((l) => ({ text: l.text, ...(l.nodeId ? { nodeId: l.nodeId } : {}), ...(l.status ? { status: l.status } : {}) })),
         }, null, 1));
         return 0;
     }

@@ -534,7 +534,7 @@ test("0.9: property — 20k random keys/mouse, selection invariant holds", () =>
     "j", "j", "j", "k", "k", "g", "G", "\t", "1", "2", "3", "4", "/", "n",
     "\r", "\x7f", "u", "z", " ", "?", "m", "q", "h", "s", "i", "\x1b",
     "\x1b[B", "\x1b[A", "\x1bOB", "\x1bOA", "\x1b[6~", "\x1b[5~",
-    "c", "l", "p", "x", "~", ".", "\x03",
+    "c", "l", "p", "x", "~", ".", "[", "]", "\x03",
   ];
   const mulberry32 = (seed) => () => {
     seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
@@ -561,4 +561,106 @@ test("0.9: property — 20k random keys/mouse, selection invariant holds", () =>
     }
   }
   assert.equal(steps, 20000);
+});
+
+// ---- 0.10.0: BOM pane, qty --of, diff marks, schema ----
+import { detailTabLines, qtyOf, mergeDiff, DETAIL_TABS } from "../dist/keifu-tui.js";
+
+test("0.10: [ ] cycle the right pane; needs and used-by answer in the frame", () => {
+  let s = press(initialUiState(data, "tree"), ["j"]); // eng
+  assert.equal(s.detailTab, "detail");
+  s = step(s, "]", { data });
+  assert.equal(s.detailTab, "needs");
+  const needsFrame = renderFrame(data, "tree", "eng", 100, 24, s.detailTab);
+  assert.match(needsFrame, /\[needs\]/);
+  assert.match(needsFrame, /clip \(Circlip\) ×4/);
+  assert.match(needsFrame, /blt \(Bolt M6\) ×4/);
+  s = step(s, "]", { data });
+  assert.equal(s.detailTab, "used-by");
+  s = step(s, "]", { data });
+  assert.equal(s.detailTab, "detail");
+  s = step(s, "[", { data });
+  assert.equal(s.detailTab, "used-by");
+  assert.deepEqual(DETAIL_TABS, ["detail", "needs", "used-by"]);
+  invariant(s);
+  // needs sorted by qty desc, capped with a total; used-by totals from roots
+  const needs = detailTabLines(data, data.nodes.find((n) => n.id === "eng"), "needs");
+  assert.match(needs[1], /×4/);
+  assert.match(needs.at(-1), /6 kinds in total/);
+  const used = detailTabLines(data, data.nodes.find((n) => n.id === "clip"), "used-by");
+  assert.ok(used.some((l) => /← pst \(Piston\) ×2/.test(l)));
+  assert.ok(used.some((l) => /← crk \(Crankshaft\) ×2/.test(l)));
+  assert.match(used.at(-1), /total from roots: ×4/);
+  const usedFrame = renderFrame(data, "tree", "clip", 100, 24, "used-by");
+  assert.match(usedFrame, /\[used-by\]/);
+  assert.match(usedFrame, /total from roots: ×4/);
+});
+
+test("0.10: where-used (reverse) tree shows edge qty", () => {
+  const lines = treeLines(data, { rootId: "clip", reverse: true });
+  const pst = lines.find((l) => l.nodeId === "pst");
+  assert.match(pst.text, /Piston \[PST-201\] ×2/);
+});
+
+test("0.10: qty --of answers one part, human and JSON, unknown ids named", () => {
+  assert.equal(qtyOf(data, "eng", "clip"), 4);
+  assert.equal(qtyOf(data, "eng", "eng"), 1);
+  assert.equal(qtyOf(data, "pst", "blt"), 0);
+  assert.throws(() => qtyOf(data, "eng", "nope"), /no node "nope"/);
+  const a = parseArgs(["data.json", "--query", "qty", "eng", "--of", "clip", "--json"]);
+  assert.deepEqual(a.query, { verb: "qty", args: ["eng"], of: "clip" });
+  assert.throws(() => parseArgs(["data.json", "--query", "roots", "--of", "clip"]), /--of only goes with/);
+  const human = runQuery(data, "qty", ["eng"], false, 100, { of: "clip" });
+  assert.match(human, /one eng \(Engine assembly\) needs:/);
+  assert.match(human, /clip \(Circlip\) ×4/);
+  const parsed = JSON.parse(runQuery(data, "qty", ["eng"], true, 100, { of: "clip" }));
+  assert.deepEqual(parsed, { schema: 1, query: "qty", id: "eng", of: "clip", qty: 4 });
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--query", "qty", "eng", "--of", "clip"], { encoding: "utf8" });
+  assert.match(out, /×4/);
+});
+
+test("0.10: diff marks ride the merged tree lines (--print form)", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.nodes = b.nodes.filter((n) => n.id !== "blt");
+  b.edges = b.edges.filter((e) => e.to !== "blt");
+  b.nodes.find((n) => n.id === "pst").label = "Piston φ52";
+  b.nodes.push({ id: "ring", label: "Piston ring" });
+  b.edges.push({ from: "pst", to: "ring", qty: 1 });
+  const { data: merged, marks } = mergeDiff(data, b);
+  assert.equal(marks.get("ring"), "added");
+  assert.equal(marks.get("blt"), "removed");
+  assert.equal(marks.get("pst"), "changed");
+  const lines = treeLines(merged, { marks });
+  assert.match(lines.find((l) => l.nodeId === "ring").text, /\+ Piston ring/);
+  assert.equal(lines.find((l) => l.nodeId === "ring").status, "added");
+  assert.match(lines.find((l) => l.nodeId === "blt").text, /- Bolt M6/);
+  assert.match(lines.find((l) => l.nodeId === "pst").text, /~ Piston φ52/);
+  // frame rows carry the status for colour; plain frame shows the marks
+  const frame = renderFrame(merged, "tree", "proj", 100, 24, "detail", { marks });
+  assert.match(frame, /\+ Piston ring/);
+  assert.match(frame, /- Bolt M6/);
+  // CLI --diff --print prints the marked tree, not the report
+  const fa = join(tmpdir(), "keifu-diff-a.json"), fb = join(tmpdir(), "keifu-diff-b.json");
+  writeFileSync(fa, JSON.stringify(data)); writeFileSync(fb, JSON.stringify(b));
+  try {
+    const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), "--diff", fa, fb, "--print"], { encoding: "utf8" });
+    assert.match(out, /\+ Piston ring/);
+    assert.match(out, /- Bolt M6/);
+    assert.ok(!out.includes("added nodes"));
+    const report = execFileSync("node", [join(root, "dist/keifu-tui.js"), "--diff", fa, fb], { encoding: "utf8" });
+    assert.match(report, /added nodes/); // pipe keeps the report form
+  } finally { unlinkSync(fa); unlinkSync(fb); }
+});
+
+test("0.10: schema:1 on query, diff and print JSON", () => {
+  for (const [verb, args] of [["stats", []], ["ancestors", ["clip"]], ["path", ["proj", "clip"]],
+      ["node", ["pst"]], ["search", ["pist"]], ["roots", []], ["where-used", ["clip"]], ["qty", ["eng"]]]) {
+    assert.equal(JSON.parse(runQuery(data, verb, args, true)).schema, 1, verb);
+  }
+  assert.equal(JSON.parse(runDiff(data, data, true)).schema, 1);
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--print", "--json"], { encoding: "utf8" });
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.schema, 1);
+  assert.equal(parsed.view, "tree");
+  assert.ok(parsed.count > 0);
 });

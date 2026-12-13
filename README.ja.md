@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとに描く口を分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui は4つ目の口としてターミナルを足します。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認するための層です。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 20.1 KB です。
+TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 22.0 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
@@ -63,7 +63,7 @@ cat data.json | keifu-tui - --print       # - は標準入力
 動詞は人が聞く形の10個——`ancestors <id>`（何に依存するか）／
 `descendants <id>`（何がぶら下がるか）／`path <id> <id>`（どう繋がるか）／
 `node <id>`（素性）／`search <語>`（探す）／`roots`／`leaves`／`stats`／
-`where-used <id>`（どこで使われているか）／`qty <id>`（1個に何個要るか）。
+`where-used <id>`（どこで使われているか）／`qty <id>`（1個に何個要るか。`--of <部品>` で1部品だけも聞けます）。
 答えには根拠（深さと辿った辺）が付き、`--json` は `--print` の出力にも効きます。
 状態は JSON ファイルそのものなので、エージェントは画面を運転せず系譜に質問します。
 
@@ -73,7 +73,7 @@ cat data.json | keifu-tui - --print       # - は標準入力
 `NO_COLOR` で色を切り、`TERM=dumb` では素のテキスト出力に退避します。`--theme hc`（または `KEIFU_THEME=hc`）は唯一の高コントラストテーマで、黒地に白文字、強調は黄色だけです。`NO_COLOR` が優先します。
 終了コードは 0 正常／1 データ・質問のエラー／2 使い方のエラー
 （`--diff` は比較が実行できれば差分の有無によらず 0、`--exit-code` で差分ありの時 1）。
-シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。`Enter` で選択ノードを根に切り替え（Backspace で戻る）、`u` で上向きの逆引きツリー、`z` で折りたたみ／展開ができます。
+シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。`Enter` で選択ノードを根に切り替え（Backspace で戻る）、`u` で上向きの逆引きツリー、`z` で折りたたみ／展開、`[` / `]` で右ペインを詳細／needs／used-by に切り替えられます。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 

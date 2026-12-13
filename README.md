@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the fourth mouth: the terminal, to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 20.1 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. One file, 22.0 KB gzipped.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -63,7 +63,7 @@ cat data.json | keifu-tui - --print       # - reads stdin
 named as a person would ask them. Ten verbs — `ancestors <id>`,
 `descendants <id>`, `path <id> <id>`, `node <id>`, `search <term>`,
 `roots`, `leaves`, `stats`, `where-used <id>` (who uses this part),
-`qty <id>` (how many of each descendant one unit needs). Answers carry their evidence (depth and the
+`qty <id>` (how many of each descendant one unit needs; `--of <part>` asks for one part). Answers carry their evidence (depth and the
 edges walked); `--json` also shapes `--print` output. The state is the
 JSON file itself, so agents ask the lineage instead of driving the screen.
 
@@ -79,7 +79,7 @@ comparison ran, differences or not; `--exit-code` makes it exit 1
 when there are differences). Shell completions: `--completions bash|zsh|fish`.
 In the TUI, `/` searches and `n` jumps to the next match; `Enter` re-roots
 the tree at the selection (Backspace returns), `u` shows the where-used
-tree upward, and `z` folds or unfolds a subtree.
+tree upward, `z` folds or unfolds a subtree, and `[` / `]` switch the right pane between detail, needs and used-by.
 
 The data file is the keifu grammar — the same JSON that `@taisukey/keifu` renders in a browser:
 

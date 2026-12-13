@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-export declare const VERSION = "0.9.0";
+export declare const VERSION = "0.10.0";
 export interface KeifuNode {
     id: string;
     label: string;
@@ -40,10 +40,12 @@ export declare function index(data: KeifuData): {
     children: Map<string, KeifuEdge[]>;
     parents: Map<string, KeifuEdge[]>;
 };
+export type DiffStatus = "added" | "removed" | "changed";
 export interface FrameLine {
     text: string;
     nodeId?: string;
     depth?: number;
+    status?: DiffStatus;
 }
 /** Tree lines. A shared node (several parents) is expanded once; later
  *  occurrences are reference lines, so a shared-part DAG stays linear
@@ -52,6 +54,7 @@ export interface TreeOptions {
     rootId?: string;
     reverse?: boolean;
     folded?: ReadonlySet<string>;
+    marks?: ReadonlyMap<string, DiffStatus>;
 }
 export declare function treeLines(data: KeifuData, opts?: TreeOptions): FrameLine[];
 export declare function listLines(data: KeifuData): FrameLine[];
@@ -63,6 +66,9 @@ export declare function renderTimeline(data: KeifuData): string;
 export declare function renderGraph(data: KeifuData): string;
 export declare function render(data: KeifuData, view: View): string;
 export declare function detail(data: KeifuData, node: KeifuNode): string;
+export type DetailTab = "detail" | "needs" | "used-by";
+export declare const DETAIL_TABS: DetailTab[];
+export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab): string[];
 /** View body as lines, each node line carrying its node id for selection. */
 export declare function viewLines(data: KeifuData, view: View, opts?: TreeOptions): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
@@ -88,6 +94,7 @@ export interface Frame {
         left: string;
         right: string;
         selected: boolean;
+        status?: DiffStatus;
     }[];
     bottom: string;
     footer: string;
@@ -96,11 +103,11 @@ export interface Frame {
 export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number, opts?: TreeOptions, pre?: {
     lines: FrameLine[];
     order: string[];
-}): Frame;
+}, detailTab?: DetailTab): Frame;
 /** The full screen with the menu open, as plain text (no escape codes). */
 export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
-export declare function renderFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number): string;
+export declare function renderFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, detailTab?: DetailTab, opts?: TreeOptions): string;
 export declare const SPLASH_STEPS = 8;
 /** One splash frame as plain text lines (accent node is ◉; the interactive
  *  shell colours it). Lines reveal top-down; the title types in at the end. */
@@ -132,6 +139,8 @@ export declare function qtyRollup(data: KeifuData, id: string): {
     label: string;
     qty: number;
 }[];
+/** How many of `part` one unit of `root` needs (0 when unreachable, 1 for itself). */
+export declare function qtyOf(data: KeifuData, root: string, part: string): number;
 /** Everything `id` depends on (edges walked upward). DAG-safe, deduplicated. */
 export declare function ancestors(data: KeifuData, id: string): QueryHit[];
 /** Everything that hangs below `id` (edges walked downward). */
@@ -159,7 +168,9 @@ export declare function stats(data: KeifuData): Stats;
 /** Run one query verb and format the answer. Throws on an unknown id.
  *  Human output never exceeds `width` columns and folds long lists;
  *  JSON output is never truncated. */
-export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number): string;
+export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number, opts?: {
+    of?: string;
+}): string;
 export type Problem = {
     kind: "duplicate-id";
     id: string;
@@ -201,6 +212,14 @@ export interface Diff {
 export declare function diffData(a: KeifuData, b: KeifuData): Diff;
 export declare function diffIsEmpty(d: Diff): boolean;
 export declare function runDiff(a: KeifuData, b: KeifuData, json: boolean, width?: number): string;
+/** Merged view of two files for display: union of nodes/edges (the newer
+ *  side wins for changed entries, removed entries stay visible) plus a
+ *  per-node status map. Judgement rules are diffData's, unchanged. An
+ *  edge-only change marks its target node "~" unless already marked. */
+export declare function mergeDiff(a: KeifuData, b: KeifuData): {
+    data: KeifuData;
+    marks: Map<string, DiffStatus>;
+};
 interface Args {
     file?: string;
     view: View;
@@ -215,6 +234,7 @@ interface Args {
     query?: {
         verb: QueryVerb;
         args: string[];
+        of?: string;
     };
     diff?: [string, string];
 }
@@ -262,6 +282,10 @@ export interface UiState {
     promptText: string;
     searchTerm: string;
     status: string;
+    /** [ / ]: which right-pane tab is showing. */
+    detailTab: DetailTab;
+    /** Diff display marks (+/-/~/), when opened via --diff in a TTY. */
+    diffMarks: ReadonlyMap<string, DiffStatus> | undefined;
     effect: UiEffect;
     /** Set when effect is "import": the path the shell should load. */
     importPath: string | undefined;
@@ -281,7 +305,7 @@ export interface UiCtx {
     model?: UiModel;
 }
 export declare function viewModel(data: KeifuData, s: UiState): UiModel;
-export declare function initialUiState(data: KeifuData, view: View): UiState;
+export declare function initialUiState(data: KeifuData, view: View, diffMarks?: ReadonlyMap<string, DiffStatus>): UiState;
 /** After the shell loads an imported file: fresh navigation, selection on
  *  the first node row, status naming the file. Pure; data swap is shell's. */
 export declare function applyImport(s: UiState, data: KeifuData, path: string): UiState;

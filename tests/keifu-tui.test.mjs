@@ -727,12 +727,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.10\.1/);
+    assert.match(out, /wrapper ran 0\.11\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.10.1");
+  assert.equal(out.trim(), "keifu-tui 0.11.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -879,4 +879,79 @@ test("0.10.1: SCHEMA_VERSION is exported and matches the JSON answers", () => {
   assert.equal(SCHEMA_VERSION, 1);
   assert.equal(JSON.parse(runQuery(data, "stats", [], true)).schema, SCHEMA_VERSION);
   assert.equal(JSON.parse(runDiff(data, data, true)).schema, SCHEMA_VERSION);
+});
+
+// ---------- 0.11.0: real core split, grammar version, CSV import ----------
+
+import { parseCsv, GRAMMAR_VERSION } from "../dist/keifu-tui.js";
+import * as core from "../dist/keifu-core.js";
+
+test("0.11.0: ./core is a real boundary — no ANSI, no readline, no stdout", () => {
+  const src = readFileSync(join(root, "dist/keifu-core.js"), "utf8");
+  assert.ok(!src.includes("\x1b"), "core must not contain escape sequences");
+  assert.ok(!src.includes("readline"), "core must not import readline");
+  assert.ok(!src.includes("process.stdout"), "core must not write to stdout");
+  assert.ok(!src.includes("node:tty"), "core must not import tty");
+  // The engine answers from core alone, and the tui entry re-exports it.
+  assert.equal(core.GRAMMAR_VERSION, 1);
+  assert.equal(core.qtyOf(data, "eng", "clip"), 4);
+  assert.equal(JSON.parse(core.runQuery(data, "stats", [], true)).schema, 1);
+});
+
+test("0.11.0: grammar version — present 1 and absent pass, others refused by name", () => {
+  assert.equal(GRAMMAR_VERSION, 1);
+  const f = join(tmpdir(), "keifu-grammar.json");
+  const load = (obj) => { writeFileSync(f, JSON.stringify(obj)); return loadData(f); };
+  try {
+    assert.equal(load({ grammar: 1, nodes: [], edges: [] }).grammar, 1);
+    assert.equal(load({ nodes: [], edges: [] }).grammar, undefined); // absent = 1
+    assert.throws(() => load({ grammar: 2, nodes: [], edges: [] }), /unsupported grammar version: 2/);
+    assert.throws(() => load({ grammar: "1", nodes: [], edges: [] }), /unsupported grammar version/);
+  } finally { unlinkSync(f); }
+  assert.equal(data.grammar, 1); // the shipped sample declares it
+});
+
+test("0.11.0: CSV import — quotes, multi-parent merge, sample equivalence", () => {
+  const csv = [
+    "id,label,kind,group,day,parent,qty,code,note",
+    'root,"Root, the first",root,g,0,,,R,"note with ""quotes"""',
+    "a,Part A,part,g,1,root,2,A,",
+    "shared,Shared,part,g,2,a,3,S,",
+    "b,Part B,part,g,1,root,1,B,",
+    "shared,,,,,b,5,,",
+  ].join("\n");
+  const d = parseCsv(csv);
+  assert.equal(d.grammar, 1);
+  assert.equal(d.nodes.length, 4); // shared merged, not duplicated
+  assert.equal(d.nodes.find((n) => n.id === "root").label, "Root, the first");
+  assert.equal(d.nodes.find((n) => n.id === "root").meta.note, 'note with "quotes"');
+  assert.equal(d.nodes.find((n) => n.id === "shared").label, "Shared"); // merge keeps fields
+  assert.equal(qtyOf(d, "root", "shared"), 2 * 3 + 1 * 5);
+  assert.deepEqual(validate(d), []);
+  // The shipped CSV sample is the JSON sample's parts: same qty answers.
+  const fromCsv = loadData(join(root, "examples/sample-parts.csv"));
+  assert.equal(fromCsv.nodes.length, data.nodes.length);
+  assert.equal(fromCsv.edges.length, data.edges.length);
+  assert.equal(qtyOf(fromCsv, "eng", "clip"), 4);
+  assert.equal(qtyOf(fromCsv, "eng", "blt"), qtyOf(data, "eng", "blt"));
+  assert.deepEqual(validate(fromCsv), []);
+  // CLI: --query and --print work on .csv input.
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"),
+    join(root, "examples/sample-parts.csv"), "--query", "qty", "eng", "--of", "clip"], { encoding: "utf8" });
+  assert.match(out, /clip \(Circlip\) ×4/);
+  const printed = execFileSync("node", [join(root, "dist/keifu-tui.js"),
+    join(root, "examples/sample-parts.csv"), "--print"], { encoding: "utf8" });
+  assert.match(printed, /Circlip \[CLIP\] ×2/);
+});
+
+test("0.11.0: CSV errors name the line", () => {
+  assert.throws(() => parseCsv("label,parent\nx,y"), /csv line 1: header needs an `id` column/);
+  assert.throws(() => parseCsv("id,weight\na,3"), /csv line 1: unknown column "weight"/);
+  assert.throws(() => parseCsv("id,label\na,A\n,B"), /csv line 3: id is required/);
+  assert.throws(() => parseCsv("id,parent,qty\na,,2"), /csv line 2: qty needs a parent/);
+  assert.throws(() => parseCsv("id,parent,qty\na,b,many"), /csv line 2: qty must be a finite number/);
+  assert.throws(() => parseCsv("id,day\na,soon"), /csv line 2: day must be a finite number/);
+  assert.throws(() => parseCsv('id,label\na,"unterminated'), /csv line 2: unterminated quoted field/);
+  assert.throws(() => parseCsv("id,label\na,A,extra"), /csv line 2: 3 fields for 2 columns/);
+  assert.throws(() => parseCsv(""), /csv line 1: empty file/);
 });

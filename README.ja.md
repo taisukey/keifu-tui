@@ -23,7 +23,7 @@
 
 keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割ごとにレンダラーを分けた一家です。2D は読むため、3D は眺めるため、静的出力は印刷のため。keifu-tui はターミナルのレンダラーです。SSH の向こうやエージェントの作業中に、ブラウザなしで系譜や BOM を確認できます。
 
-TypeScript 製。実行時の依存はゼロ。単一ファイル、gzip 23.9 KB です。
+TypeScript 製。実行時の依存はゼロ。クエリのコア（`@taisukey/keifu-tui/core`、gzip 13.1 KB）とターミナルの殻の2ファイルで、合わせて gzip 25.7 KB です。
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 
@@ -79,6 +79,7 @@ cat data.json | keifu-tui - --print       # - は標準入力
 
 ```json
 {
+  "grammar": 1,
   "nodes": [{ "id": "eng", "label": "Engine assembly", "group": "design", "day": 0 }],
   "edges": [{ "from": "proj", "to": "eng", "qty": 1 }],
   "events": [{ "day": 0, "text": "Design" }],
@@ -86,7 +87,7 @@ cat data.json | keifu-tui - --print       # - は標準入力
 }
 ```
 
-動くサンプルは `examples/sample-parts.json` に入っています。
+動くサンプルは `examples/sample-parts.json` に入っています。`"grammar": 1` はデータ自体の版で、無いファイルは grammar 1 として読みます。CSV も開けます。`id,label,parent,qty` の列を持つ `.csv`（`examples/sample-parts.csv` 参照）は全モードで使えます。
 
 ## ビュー
 

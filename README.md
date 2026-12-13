@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the terminal renderer: to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. One file, 23.9 KB gzipped.
+Written in TypeScript. Zero runtime dependencies. Two files — a query core (`@taisukey/keifu-tui/core`, 13.1 KB gzipped) and the terminal shell — 25.7 KB gzipped together.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -85,6 +85,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
 
 ```json
 {
+  "grammar": 1,
   "nodes": [{ "id": "eng", "label": "Engine assembly", "group": "design", "day": 0 }],
   "edges": [{ "from": "proj", "to": "eng", "qty": 1 }],
   "events": [{ "day": 0, "text": "Design" }],
@@ -92,7 +93,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
 }
 ```
 
-A working example ships in `examples/sample-parts.json`.
+A working example ships in `examples/sample-parts.json`. The `"grammar": 1` field versions the data itself; files without it read as grammar 1. CSV works too: a `.csv` file with `id,label,parent,qty` columns (see `examples/sample-parts.csv`) opens in every mode.
 
 ## Views
 

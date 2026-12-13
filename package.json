@@ -6,7 +6,7 @@
   "bugs": {
     "url": "https://github.com/taisukey/keifu-tui/issues"
   },
-  "description": "keifu-tui \u2014 the terminal layer for keifu: render nodes/edges lineage (tree / list / timeline / graph) in a terminal. TypeScript, zero runtime dependencies.",
+  "description": "keifu-tui — the terminal layer for keifu: render nodes/edges lineage (tree / list / timeline / graph) in a terminal. TypeScript, zero runtime dependencies.",
   "devDependencies": {
     "@types/node": "^22.20.7",
     "typescript": "^5.7.0"
@@ -17,7 +17,10 @@
   "files": [
     "dist/keifu-tui.js",
     "dist/keifu-tui.d.ts",
+    "dist/keifu-core.js",
+    "dist/keifu-core.d.ts",
     "examples/sample-parts.json",
+    "examples/sample-parts.csv",
     "README.md",
     "README.ja.md",
     "LICENSE"
@@ -41,8 +44,8 @@
       "default": "./dist/keifu-tui.js"
     },
     "./core": {
-      "types": "./dist/keifu-tui.d.ts",
-      "default": "./dist/keifu-tui.js"
+      "types": "./dist/keifu-core.d.ts",
+      "default": "./dist/keifu-core.js"
     },
     "./package.json": "./package.json"
   },
@@ -58,5 +61,5 @@
   },
   "type": "module",
   "types": "./dist/keifu-tui.d.ts",
-  "version": "0.10.1"
+  "version": "0.11.0"
 }

@@ -14,6 +14,9 @@
  */
 import { readFileSync, openSync } from "node:fs";
 import { ReadStream } from "node:tty";
+import { homedir } from "node:os";
+
+export const VERSION = "0.8.1";
 
 export interface KeifuNode {
   id: string;
@@ -44,7 +47,15 @@ export const VIEWS: View[] = ["tree", "list", "timeline", "graph"];
 
 // ---------- data helpers ----------
 
+const indexCache = new WeakMap<KeifuData, ReturnType<typeof buildIndex>>();
 export function index(data: KeifuData) {
+  const hit = indexCache.get(data);
+  if (hit) return hit;
+  const built = buildIndex(data);
+  indexCache.set(data, built);
+  return built;
+}
+function buildIndex(data: KeifuData) {
   const byId = new Map<string, KeifuNode>();
   for (const n of data.nodes) byId.set(n.id, n);
   const children = new Map<string, KeifuEdge[]>();
@@ -247,17 +258,33 @@ export function viewLines(data: KeifuData, view: View, opts: TreeOptions = {}): 
 }
 
 /** Node ids in the order the current view presents them (selection order). */
+export function orderFromLines(lines: FrameLine[]): string[] {
+  const seen = new Set<string>();
+  const order: string[] = [];
+  for (const l of lines) if (l.nodeId && !seen.has(l.nodeId)) { seen.add(l.nodeId); order.push(l.nodeId); }
+  return order;
+}
+
 export function viewOrder(data: KeifuData, view: View, opts: TreeOptions = {}): string[] {
-  const seen: string[] = [];
-  for (const l of viewLines(data, view, opts)) if (l.nodeId && !seen.includes(l.nodeId)) seen.push(l.nodeId);
-  return seen;
+  return orderFromLines(viewLines(data, view, opts));
+}
+
+export interface NavState { rootId?: string; reverse: boolean }
+
+/** Selection after a navigation change: keep the selected node if it is
+ *  still visible, else the first node row. Row and id always agree. */
+export function navTarget(lines: FrameLine[], selectedId: string | undefined): { selRow: number; selectedId: string | undefined } {
+  let i = lines.findIndex((l) => l.nodeId === selectedId);
+  if (i < 0) i = lines.findIndex((l) => l.nodeId);
+  const selRow = Math.max(0, i);
+  return { selRow, selectedId: lines[selRow]?.nodeId };
 }
 
 /** Display width of one code point: 2 for East-Asian wide / fullwidth / emoji, 0 for combining & controls, else 1. A small wcwidth, no dependency. */
 export function charWidth(cp: number): number {
   if (cp === 0) return 0;
   if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0;
-  if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a) return 0; // combining marks (incl. NFD kana voicing)
+  if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a || cp === 0xfe0f) return 0; // combining marks (incl. NFD kana voicing)
   if (
     (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
     (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals … Yi
@@ -271,22 +298,42 @@ export function charWidth(cp: number): number {
   ) return 2;
   return 1;
 }
+const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl
+  ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
 export function strWidth(s: string): number {
   let w = 0;
+  if (segmenter && s.includes("\u200d")) {
+    for (const { segment } of segmenter.segment(s)) {
+      // A ZWJ sequence (family emoji) renders as one glyph: widest part wins.
+      if (segment.includes("\u200d")) {
+        let m = 0;
+        for (const ch of segment) m = Math.max(m, charWidth(ch.codePointAt(0)!));
+        w += m;
+      } else {
+        for (const ch of segment) w += charWidth(ch.codePointAt(0)!);
+      }
+    }
+    return w;
+  }
   for (const ch of s) w += charWidth(ch.codePointAt(0)!);
   return w;
 }
 const visLen = (s: string) => strWidth(s);
 function fit(s: string, w: number): string {
-  if (strWidth(s) <= w) return s + " ".repeat(w - strWidth(s));
+  // Single pass, stops at the pane edge: a deep tree line can be 100k
+  // columns long and must not be measured whole per frame.
   let out = "";
   let used = 0;
+  let lastCh = "", lastCw = 0;
   for (const ch of s) {
     const cw = charWidth(ch.codePointAt(0)!);
-    if (used + cw > w - 1) break;
-    out += ch; used += cw;
+    if (used + cw > w) {
+      if (used >= w && lastCh) { out = out.slice(0, -lastCh.length); used -= lastCw; }
+      return out + "…" + " ".repeat(Math.max(0, w - used - 1));
+    }
+    out += ch; used += cw; lastCh = ch; lastCw = cw;
   }
-  return out + "…" + " ".repeat(Math.max(0, w - used - 1));
+  return out + " ".repeat(w - used);
 }
 function wrap(s: string, w: number): string[] {
   const out: string[] = [];
@@ -300,16 +347,16 @@ function wrap(s: string, w: number): string[] {
   return out;
 }
 
-export interface Frame { header: string; top: string; rows: { left: string; right: string; selected: boolean }[]; bottom: string; footer: string }
+export interface Frame { header: string; top: string; rows: { left: string; right: string; selected: boolean }[]; bottom: string; footer: string; leftW: number }
 
-export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30, selectedRow?: number, opts: TreeOptions = {}): Frame {
+export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30, selectedRow?: number, opts: TreeOptions = {}, pre?: { lines: FrameLine[]; order: string[] }): Frame {
   const w = Math.max(24, width);
   const narrow = w < 56;
   const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
   const rightW = narrow ? 0 : w - 3 - leftW;
   const bodyH = Math.max(3, height - 5);
-  const lines = viewLines(data, view, opts);
-  const order = viewOrder(data, view, opts);
+  const lines = pre?.lines ?? viewLines(data, view, opts);
+  const order = pre?.order ?? orderFromLines(lines);
   const selIdx = selectedRow !== undefined && lines[selectedRow]?.nodeId ? selectedRow : Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
   let start = 0;
   if (selIdx >= bodyH) start = selIdx - bodyH + 1;
@@ -325,12 +372,12 @@ export function buildFrame(data: KeifuData, view: View, selectedId: string | und
   const rows = Array.from({ length: bodyH }, (_, i) => {
     const l = visible[i];
     const r = detailLines[i] ?? "";
-    return { left: fit(l ? " " + l.text : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId };
+    return { left: fit(l ? " " + (l.text.length > leftW * 3 ? l.text.slice(0, leftW * 3) : l.text) : "", leftW), right: narrow ? "" : fit(r ? " " + r : "", rightW), selected: start + i === selIdx && !!l?.nodeId };
   });
   const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
   const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
   const footer = fit(` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
-  return { header, top: topBuilt, rows, bottom, footer };
+  return { header, top: topBuilt, rows, bottom, footer, leftW };
 }
 
 
@@ -338,8 +385,7 @@ export function buildFrame(data: KeifuData, view: View, selectedId: string | und
 export function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width = 100, height = 30): string {
   const f = buildFrame(data, view, selectedId, width, height);
   const lines = [f.header, f.top, ...f.rows.map((r) => r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`), f.bottom, f.footer];
-  const leftW = Math.floor((Math.max(40, width) - 3) * 0.58);
-  const padded = menuLines(cursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
+  const padded = menuLines(cursor).map((l) => l + " ".repeat(Math.max(0, f.leftW - MENU_W)));
   return overlayLines(lines, padded, 1, 1).join("\n");
 }
 
@@ -384,7 +430,7 @@ export function splashFrame(step: number, width = 96, height = 26): string[] {
 
 /** Shell completion script (bash / zsh / fish), printed by --completions. */
 export function completions(shell: string): string {
-  const flags = "--print --json --no-splash --view --query --diff --exit-code --completions --help";
+  const flags = "--print --json --no-splash --view --query --diff --exit-code --completions --help --version";
   const verbs = QUERY_VERBS.join(" ");
   if (shell === "bash") return [
     "_keifu_tui() {",
@@ -587,23 +633,53 @@ export function findPath(data: KeifuData, a: string, b: string): PathResult {
     return undefined;
   };
   const countPaths = (from: string, to: string, cap: number): number => {
-    // Memoised DP over the DAG (data is validated acyclic before queries);
-    // counting simple paths by enumeration is exponential in depth.
-    const memo = new Map<string, number>();
-    const count = (cur: string): number => {
-      if (cur === to) return 1;
-      const hit = memo.get(cur);
-      if (hit !== undefined) return hit;
-      memo.set(cur, 0); // cycle guard
+    // Iterative DP over the DAG (validated acyclic): Kahn topological
+    // order of the reachable set, then dp from the end. Recursion here
+    // overflowed on a 20k-deep chain.
+    const g = csr(data);
+    const src = g.indexOf.get(from)!, dst = g.indexOf.get(to)!;
+    const nn = data.nodes.length;
+    const seen = new Uint8Array(nn);
+    const indeg = new Int32Array(nn);
+    const stack = [src];
+    seen[src] = 1;
+    const reachable: number[] = [];
+    while (stack.length) {
+      const v = stack.pop()!;
+      reachable.push(v);
+      for (let k = g.adjOff[v]!; k < g.adjOff[v + 1]!; k++) {
+        const w = g.to[g.adj[k]!]!;
+        if (w < 0) continue;
+        indeg[w]++;
+        if (!seen[w]) { seen[w] = 1; stack.push(w); }
+      }
+    }
+    if (!seen[dst]) return 0;
+    const queue = reachable.filter((v) => indeg[v] === 0);
+    const topo: number[] = [];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const v = queue[qi]!;
+      topo.push(v);
+      for (let k = g.adjOff[v]!; k < g.adjOff[v + 1]!; k++) {
+        const w = g.to[g.adj[k]!]!;
+        if (w >= 0 && --indeg[w] === 0) queue.push(w);
+      }
+    }
+    const dp = new Float64Array(nn);
+    dp[dst] = 1;
+    for (let i = topo.length - 1; i >= 0; i--) {
+      const v = topo[i]!;
+      if (v === dst) continue;
       let total = 0;
-      for (const e of children.get(cur) ?? []) {
-        total += count(e.to);
+      for (let k = g.adjOff[v]!; k < g.adjOff[v + 1]!; k++) {
+        const w = g.to[g.adj[k]!]!;
+        if (w < 0) continue;
+        total += dp[w]!;
         if (total > cap) { total = cap + 1; break; }
       }
-      memo.set(cur, total);
-      return total;
-    };
-    return count(from);
+      dp[v] = total;
+    }
+    return dp[src]!;
   };
   let path = bfs(a, b);
   let dir: [string, string] = [a, b];
@@ -914,12 +990,13 @@ export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100):
   return lines.join("\n");
 }
 
-interface Args { file?: string; view: View; print: boolean; help: boolean; splash: boolean; json: boolean; exitCode: boolean; theme?: string; completions?: string; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
+interface Args { file?: string; view: View; print: boolean; help: boolean; version: boolean; splash: boolean; json: boolean; exitCode: boolean; theme?: string; completions?: string; query?: { verb: QueryVerb; args: string[] }; diff?: [string, string] }
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { view: "tree", print: false, help: false, splash: true, json: false, exitCode: false };
+  const args: Args = { view: "tree", print: false, help: false, version: false, splash: true, json: false, exitCode: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === "-h" || a === "--help") args.help = true;
+    else if (a === "-v" || a === "--version") args.version = true;
     else if (a === "--print") args.print = true;
     else if (a === "--json") args.json = true;
     else if (a === "--query") {
@@ -973,6 +1050,7 @@ Usage:
     Show added / removed / changed nodes and edges. Read-only.
     --exit-code makes --diff exit 1 when there are differences.
   keifu-tui --completions bash|zsh|fish
+  keifu-tui --version
     Print a shell completion script.
 
   Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
@@ -1003,7 +1081,7 @@ Same file as @taisukey/keifu. Zero runtime dependencies.`;
 // Data is untrusted text: strip control characters so a label cannot
 // smuggle escape sequences (e.g. OSC 52 clipboard writes) to the terminal.
 export function stripControls(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  if (typeof value === "string") return value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
   if (Array.isArray(value)) return value.map(stripControls);
   if (typeof value === "object" && value !== null) {
     const out: Record<string, unknown> = {};
@@ -1013,8 +1091,12 @@ export function stripControls(value: unknown): unknown {
   return value;
 }
 
+export function expandTilde(path: string): string {
+  return path === "~" ? homedir() : path.startsWith("~/") ? homedir() + path.slice(1) : path;
+}
+
 export function loadData(path: string): KeifuData {
-  const raw: unknown = stripControls(JSON.parse(readFileSync(path === "-" ? 0 : path, "utf8")));
+  const raw: unknown = stripControls(JSON.parse(readFileSync(path === "-" ? 0 : expandTilde(path), "utf8")));
   if (typeof raw !== "object" || raw === null) throw new Error("data must be a JSON object");
   const d = raw as Partial<KeifuData>;
   if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) throw new Error("data needs `nodes` and `edges` arrays");
@@ -1025,7 +1107,22 @@ export function loadData(path: string): KeifuData {
   d.edges.forEach((e, i) => {
     if (typeof e !== "object" || e === null || typeof e.from !== "string" || typeof e.to !== "string")
       throw new Error(`edges[${i}] needs string \`from\` and \`to\``);
+    if (e.qty !== undefined && (typeof e.qty !== "number" || !Number.isFinite(e.qty)))
+      throw new Error(`edges[${i}].qty must be a finite number`);
+    if (e.day !== undefined && (typeof e.day !== "number" || !Number.isFinite(e.day)))
+      throw new Error(`edges[${i}].day must be a finite number`);
   });
+  if (d.events !== undefined) {
+    if (!Array.isArray(d.events)) throw new Error("`events` must be an array of { day, text }");
+    d.events.forEach((ev, i) => {
+      if (typeof ev !== "object" || ev === null || typeof ev.day !== "number" || !Number.isFinite(ev.day) || typeof ev.text !== "string")
+        throw new Error(`events[${i}] needs a finite number \`day\` and string \`text\``);
+    });
+  }
+  if (d.dates !== undefined) {
+    if (!Array.isArray(d.dates) || d.dates.some((x) => typeof x !== "string"))
+      throw new Error("`dates` must be an array of strings");
+  }
   return d as KeifuData;
 }
 
@@ -1131,7 +1228,26 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   let rootId: string | undefined; // Enter re-roots the tree; Backspace returns
   let reverse = false; // u: where-used tree (walk parents)
   const folded = new Set<string>(); // z: fold / unfold
+  let foldVersion = 0;
   const treeOpts = (): TreeOptions => ({ rootId, reverse, folded });
+  // View model cache: lines/order/rows rebuilt only when the shape of the
+  // view changes, never per keystroke (100k nodes: ~18s/frame -> <1ms).
+  let modelCache: { data: KeifuData; key: string; lines: FrameLine[]; order: string[]; rows: number[] } | undefined;
+  const model = () => {
+    const key = `${view}|${rootId ?? ""}|${reverse}|${foldVersion}`;
+    if (modelCache && modelCache.data === data && modelCache.key === key) return modelCache;
+    const lines = viewLines(data, view, treeOpts());
+    const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
+    modelCache = { data, key, lines, order: orderFromLines(lines), rows };
+    return modelCache;
+  };
+  const navStack: NavState[] = [];
+  const goto = (next: NavState, push = true) => {
+    if (push) navStack.push({ rootId, reverse });
+    rootId = next.rootId; reverse = next.reverse; view = "tree";
+    const t = navTarget(model().lines, selectedId);
+    selRow = t.selRow; selectedId = t.selectedId;
+  };
   type Mode = "main" | "menu" | "prompt" | "search" | "help";
   let mode: Mode = "main";
   let menuCursor = 0; // index into MENU_ITEMS
@@ -1154,7 +1270,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
 
   const draw = () => {
     const W = out.columns ?? 100;
-    const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow, treeOpts());
+    const f = buildFrame(data, view, selectedId, W, out.rows ?? 30, selRow, treeOpts(), model());
     // Compose PLAIN lines first, overlay second, colour last: splicing a line
     // that already carries escape codes miscounts its display width and the
     // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -1166,8 +1282,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     });
     lines.push(f.bottom, f.footer);
     if (mode === "menu") {
-      const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
-      const padded = menuLines(menuCursor).map((l) => l + " ".repeat(Math.max(0, leftW - MENU_W)));
+      const padded = menuLines(menuCursor).map((l) => l + " ".repeat(Math.max(0, f.leftW - MENU_W)));
       lines = overlayLines(lines, padded, 1, 1);
     }
     if (mode === "help") lines = overlayLines(lines, HELP_LINES, 2, 4);
@@ -1179,26 +1294,24 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
       const menuRowIdx = menuCursor + 2;
       if (lines[menuRowIdx]) lines[menuRowIdx] = colorRange(lines[menuRowIdx]!, 1, MENU_W);
     } else if (mode === "main" && selScreenRow >= 0) {
-      const leftW = Math.floor((Math.max(40, W) - 3) * 0.58);
-      lines[selScreenRow] = colorRange(lines[selScreenRow]!, 1, leftW);
+      lines[selScreenRow] = colorRange(lines[selScreenRow]!, 1, f.leftW);
     }
     out.write("\x1b[H" + (hc && color ? "\x1b[1m\x1b[97m" : "") + lines.join("\n") + (hc && color ? "\x1b[0m" : ""));
   };
   const move = (d: number) => {
-    const lines = viewLines(data, view, treeOpts());
-    const rows = lines.map((l, i) => (l.nodeId ? i : -1)).filter((i) => i >= 0);
+    const { lines, rows } = model();
     if (!rows.length) return;
     const cur = Math.max(0, rows.indexOf(selRow));
     selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))]!;
     selectedId = lines[selRow]?.nodeId;
   };
   const jumpToRow = (row: number) => {
-    const lines = viewLines(data, view, treeOpts());
+    const { lines } = model();
     if (lines[row]?.nodeId) { selRow = row; selectedId = lines[row]!.nodeId; }
   };
   const findNext = (term: string, from: number): boolean => {
     const t = term.toLowerCase();
-    const lines = viewLines(data, view, treeOpts());
+    const { lines } = model();
     for (let k = 1; k <= lines.length; k++) {
       const i = (from + k) % lines.length;
       const l = lines[i]!;
@@ -1213,10 +1326,8 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   };
   const setView = (v: View) => {
     view = v;
-    const lines = viewLines(data, view, treeOpts());
-    const i = lines.findIndex((l) => l.nodeId === selectedId);
-    selRow = i >= 0 ? i : Math.max(0, lines.findIndex((l) => l.nodeId));
-    selectedId = lines[selRow]?.nodeId ?? selectedId;
+    const t = navTarget(model().lines, selectedId);
+    selRow = t.selRow; selectedId = t.selectedId ?? selectedId;
   };
   let restored = false;
   const restore = () => {
@@ -1331,7 +1442,8 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
               status = `not loaded: ${path} has ${problems.length} problem(s) — ${formatProblems(problems, path).split("\n")[1]?.trim() ?? ""}`;
             } else {
               data = next;
-              selectedId = viewOrder(data, view, treeOpts())[0]; selRow = 0;
+              rootId = undefined; reverse = false; navStack.length = 0; folded.clear(); foldVersion++;
+              selectedId = model().order[0]; selRow = model().rows[0] ?? 0;
               status = `loaded: ${path} (${data.nodes.length} nodes)`;
             }
           } catch (e) { status = `cannot load ${path}: ${(e as Error).message}`; }
@@ -1365,26 +1477,28 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
     else if (key === "\x1b[A" || key === "\x1bOA" || key === "k") move(-1);
     else if (key === "\x1b[6~") move(10);
     else if (key === "\x1b[5~") move(-10);
-    else if (key === "g") { const ls = viewLines(data, view, treeOpts()); jumpToRow(Math.max(0, ls.findIndex((l) => l.nodeId))); }
-    else if (key === "G") { const ls = viewLines(data, view, treeOpts()); for (let i = ls.length - 1; i >= 0; i--) if (ls[i]?.nodeId) { jumpToRow(i); break; } }
+    else if (key === "g") { jumpToRow(model().rows[0] ?? 0); }
+    else if (key === "G") { const rows = model().rows; jumpToRow(rows[rows.length - 1] ?? 0); }
     else if (key === "/") { mode = "search"; promptText = ""; }
     else if (key === "?") { mode = "help"; }
     else if (key === "\r" || key === "\n") {
-      if (selectedId) { rootId = selectedId; view = "tree"; selRow = 0; status = `root: ${selectedId} (Backspace to return)`; }
+      if (selectedId) { goto({ rootId: selectedId, reverse }); status = `root: ${selectedId} (Backspace to return)`; }
     }
     else if (key === "\x7f" || key === "\x08") {
-      if (rootId) { rootId = undefined; status = "root: (all)"; const ls = viewLines(data, view, treeOpts()); const i = ls.findIndex((l) => l.nodeId === selectedId); selRow = Math.max(0, i); }
+      const prev = navStack.pop();
+      if (prev) { goto(prev, false); status = rootId ? `root: ${rootId}` : "root: (all)"; }
+      else if (rootId || reverse) { goto({ rootId: undefined, reverse: false }, false); status = "root: (all)"; }
     }
     else if (key === "u") {
-      reverse = !reverse; view = "tree";
-      if (selectedId) rootId = selectedId;
-      selRow = 0;
-      status = reverse ? `where-used tree: ${selectedId ?? ""} (u to return)` : "tree (downward)";
-      if (!reverse) rootId = undefined;
+      if (selectedId) {
+        goto({ rootId: selectedId, reverse: !reverse });
+        status = reverse ? `where-used tree: ${selectedId} (u to return)` : "tree (downward)";
+      }
     }
     else if (key === "z" || key === " ") {
       if (selectedId) {
         if (folded.has(selectedId)) folded.delete(selectedId); else folded.add(selectedId);
+        foldVersion++;
         status = folded.has(selectedId) ? `folded: ${selectedId}` : `unfolded: ${selectedId}`;
       }
     }
@@ -1414,6 +1528,7 @@ function loadChecked(path: string, json: boolean): KeifuData | undefined {
 function main(argv: string[]): number {
   let args: Args;
   try { args = parseArgs(argv); } catch (e) { console.error(`keifu-tui: ${(e as Error).message}`); return 2; }
+  if (args.version) { console.log(`keifu-tui ${VERSION}`); return 0; }
   if (args.help) { console.log(HELP); return 0; }
   if (args.completions) { console.log(completions(args.completions)); return 0; }
   if (args.diff) {

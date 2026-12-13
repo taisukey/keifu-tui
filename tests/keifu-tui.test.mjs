@@ -375,3 +375,64 @@ test("tree re-root, reverse (where-used) and fold", () => {
   assert.ok(foldedLines.some((l) => l.text.includes("▸ (3 folded)")));
   assert.ok(!foldedLines.some((l) => l.nodeId === "pst"));
 });
+
+import { buildFrame, navTarget, expandTilde, VERSION } from "../dist/keifu-tui.js";
+import { homedir, tmpdir } from "node:os";
+
+test("0.8.1: viewOrder unchanged, navTarget keeps row and id in sync", () => {
+  assert.deepEqual(viewOrder(data, "tree"), ["proj", "eng", "pst", "clip", "crk", "cyl", "gsk", "blt"]);
+  // u twice: reverse tree rooted at pst, then downward again — selection stays pst
+  const up = viewLines(data, "tree", { rootId: "pst", reverse: true });
+  let t = navTarget(up, "pst");
+  assert.equal(up[t.selRow].nodeId, t.selectedId);
+  const down = viewLines(data, "tree", { rootId: "pst", reverse: false });
+  t = navTarget(down, t.selectedId);
+  assert.equal(t.selectedId, "pst");
+  assert.equal(down[t.selRow].nodeId, "pst");
+  // selection not visible -> first node row, still synced
+  t = navTarget(down, "blt");
+  assert.equal(down[t.selRow].nodeId, t.selectedId);
+});
+
+test("0.8.1: frame carries leftW, narrow highlight width agrees", () => {
+  const f = buildFrame(data, "tree", "proj", 44, 20, 0);
+  assert.equal(f.leftW, 42);
+  assert.equal(sw2(f.rows[0].left), f.leftW);
+  const wide = buildFrame(data, "tree", "proj", 100, 20, 0);
+  assert.equal(sw2(wide.rows[0].left), wide.leftW);
+});
+
+test("0.8.1: loadData names bad events/dates/qty", () => {
+  const msg = (obj) => {
+    const f = join(tmpdir(), `keifu-bad-${Math.random()}.json`);
+    writeFileSync(f, JSON.stringify(obj));
+    try { loadData(f); return ""; } catch (e) { return e.message; } finally { unlinkSync(f); }
+  };
+  const base = { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] };
+  assert.match(msg({ ...base, events: "x" }), /`events` must be an array/);
+  assert.match(msg({ ...base, events: [{ day: "1", text: "x" }] }), /events\[0\]/);
+  assert.match(msg({ ...base, dates: [2026] }), /`dates` must be an array of strings/);
+  assert.match(msg({ ...base, edges: [{ from: "a", to: "b", qty: "abc" }] }), /edges\[0\]\.qty must be a finite number/);
+  assert.equal(msg({ ...base, events: [{ day: 1, text: "ok" }], dates: ["2026-01-01"] }), "");
+});
+
+test("0.8.1: path survives a 20k chain", () => {
+  const N = 20000, nodes = [], edges = [];
+  for (let i = 0; i < N; i++) nodes.push({ id: "n" + i, label: "P" + i });
+  for (let i = 0; i < N - 1; i++) edges.push({ from: "n" + i, to: "n" + (i + 1) });
+  const r = findPath({ nodes, edges }, "n0", "n" + (N - 1));
+  assert.equal(r.path.length, N);
+  assert.equal(r.alternatives, 0);
+});
+
+test("0.8.1: --version, ~ expansion, bidi strip, ZWJ width", () => {
+  assert.equal(parseArgs(["--version"]).version, true);
+  assert.equal(parseArgs(["-v"]).version, true);
+  const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
+  assert.equal(out.trim(), `keifu-tui ${VERSION}`);
+  assert.equal(expandTilde("~/x.json"), homedir() + "/x.json");
+  assert.equal(expandTilde("~"), homedir());
+  assert.equal(expandTilde("/abs/x.json"), "/abs/x.json");
+  assert.equal(stripControls("a\u202eb\u2066c"), "abc");
+  assert.equal(sw2("👨‍👩‍👧"), 2);
+});

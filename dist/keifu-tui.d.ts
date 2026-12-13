@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+export declare const VERSION = "0.8.1";
 export interface KeifuNode {
     id: string;
     label: string;
@@ -65,7 +66,18 @@ export declare function detail(data: KeifuData, node: KeifuNode): string;
 /** View body as lines, each node line carrying its node id for selection. */
 export declare function viewLines(data: KeifuData, view: View, opts?: TreeOptions): FrameLine[];
 /** Node ids in the order the current view presents them (selection order). */
+export declare function orderFromLines(lines: FrameLine[]): string[];
 export declare function viewOrder(data: KeifuData, view: View, opts?: TreeOptions): string[];
+export interface NavState {
+    rootId?: string;
+    reverse: boolean;
+}
+/** Selection after a navigation change: keep the selected node if it is
+ *  still visible, else the first node row. Row and id always agree. */
+export declare function navTarget(lines: FrameLine[], selectedId: string | undefined): {
+    selRow: number;
+    selectedId: string | undefined;
+};
 /** Display width of one code point: 2 for East-Asian wide / fullwidth / emoji, 0 for combining & controls, else 1. A small wcwidth, no dependency. */
 export declare function charWidth(cp: number): number;
 export declare function strWidth(s: string): number;
@@ -79,8 +91,12 @@ export interface Frame {
     }[];
     bottom: string;
     footer: string;
+    leftW: number;
 }
-export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number, opts?: TreeOptions): Frame;
+export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number, opts?: TreeOptions, pre?: {
+    lines: FrameLine[];
+    order: string[];
+}): Frame;
 /** The full screen with the menu open, as plain text (no escape codes). */
 export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
@@ -190,6 +206,7 @@ interface Args {
     view: View;
     print: boolean;
     help: boolean;
+    version: boolean;
     splash: boolean;
     json: boolean;
     exitCode: boolean;
@@ -203,6 +220,7 @@ interface Args {
 }
 export declare function parseArgs(argv: string[]): Args;
 export declare function stripControls(value: unknown): unknown;
+export declare function expandTilde(path: string): string;
 export declare function loadData(path: string): KeifuData;
 export interface MenuItem {
     id: string;

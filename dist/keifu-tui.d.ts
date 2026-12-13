@@ -193,6 +193,7 @@ interface Args {
     splash: boolean;
     json: boolean;
     exitCode: boolean;
+    theme?: string;
     completions?: string;
     query?: {
         verb: QueryVerb;

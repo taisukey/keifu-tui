@@ -19,20 +19,32 @@ import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.11.0";
+export const VERSION = "0.11.1";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
 const tabCache = new WeakMap();
+const tabCacheDiff = new WeakMap();
 export function detailTabLines(data, node, tab, marks) {
     if (tab === "detail")
         return detail(data, node).split("\n");
-    let cache = tabCache.get(data);
-    if (!cache) {
-        cache = new Map();
+    // Cache by marks identity, not a ":diff" flag: two different removed
+    // sets over the same data used to return the first set's lines.
+    let cache;
+    if (marks) {
+        let byMarks = tabCacheDiff.get(data);
+        if (!byMarks) {
+            byMarks = new WeakMap();
+            tabCacheDiff.set(data, byMarks);
+        }
+        cache = byMarks.get(marks) ?? new Map();
+        byMarks.set(marks, cache);
+    }
+    else {
+        cache = tabCache.get(data) ?? new Map();
         tabCache.set(data, cache);
     }
-    const key = `${tab}:${node.id}${marks ? ":diff" : ""}`;
+    const key = `${tab}:${node.id}`;
     const hit = cache.get(key);
     if (hit)
         return hit;
@@ -44,40 +56,46 @@ export function detailTabLines(data, node, tab, marks) {
             edges: data.edges.filter((e) => !removed.has(e.from) && !removed.has(e.to)) }
         : data;
     let lines;
-    if (tab === "needs") {
-        const roll = (removed?.has(node.id) ? [] : qtyRollup(live, node.id))
-            .sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
-        lines = [`one ${node.id} (${node.label}) needs:`];
-        if (!roll.length)
-            lines.push("  (nothing below — a leaf part)");
-        for (const r of roll.slice(0, NEEDS_CAP))
-            lines.push(`  ${r.id} (${r.label}) ×${r.qty}`);
-        if (roll.length > NEEDS_CAP)
-            lines.push(`  … and ${roll.length - NEEDS_CAP} more (${roll.length} kinds in total)`);
-        else if (roll.length)
-            lines.push(`  ${roll.length} kind${roll.length === 1 ? "" : "s"} in total`);
-        if (removed?.size) {
-            const gone = qtyRollup(data, node.id).filter((r) => removed.has(r.id));
-            if (gone.length) {
-                lines.push("  removed (not counted):");
-                for (const r of gone.slice(0, NEEDS_CAP))
-                    lines.push(`  - ${r.id} (${r.label}) ×${r.qty}`);
+    try {
+        if (tab === "needs") {
+            const roll = (removed?.has(node.id) ? [] : qtyRollup(live, node.id))
+                .sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
+            lines = [`one ${node.id} (${node.label}) needs:`];
+            if (!roll.length)
+                lines.push("  (nothing below — a leaf part)");
+            for (const r of roll.slice(0, NEEDS_CAP))
+                lines.push(`  ${r.id} (${r.label}) ×${r.qty}`);
+            if (roll.length > NEEDS_CAP)
+                lines.push(`  … and ${roll.length - NEEDS_CAP} more (${roll.length} kinds in total)`);
+            else if (roll.length)
+                lines.push(`  ${roll.length} kind${roll.length === 1 ? "" : "s"} in total`);
+            if (removed?.size) {
+                const gone = qtyRollup(data, node.id).filter((r) => removed.has(r.id));
+                if (gone.length) {
+                    lines.push("  removed (not counted):");
+                    for (const r of gone.slice(0, NEEDS_CAP))
+                        lines.push(`  - ${r.id} (${r.label}) ×${r.qty}`);
+                }
             }
         }
+        else {
+            const used = whereUsed(data, node.id);
+            lines = [`${node.id} (${node.label}) is used by:`];
+            if (!used.length)
+                lines.push("  (no parents — a root)");
+            for (const u of used.slice(0, NEEDS_CAP))
+                lines.push(`  ${removed?.has(u.id) ? "- " : ""}← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
+            if (used.length > NEEDS_CAP)
+                lines.push(`  … and ${used.length - NEEDS_CAP} more (${used.length} direct users)`);
+            // Total arriving from the roots: one unit of each root, summed,
+            // removed parts excluded in diff mode.
+            const total = removed?.has(node.id) ? 0 : totalFromRoots(live, node.id);
+            lines.push(`  total from roots: ×${total}${removed?.has(node.id) ? " (removed)" : ""}`);
+        }
     }
-    else {
-        const used = whereUsed(data, node.id);
-        lines = [`${node.id} (${node.label}) is used by:`];
-        if (!used.length)
-            lines.push("  (no parents — a root)");
-        for (const u of used.slice(0, NEEDS_CAP))
-            lines.push(`  ${removed?.has(u.id) ? "- " : ""}← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
-        if (used.length > NEEDS_CAP)
-            lines.push(`  … and ${used.length - NEEDS_CAP} more (${used.length} direct users)`);
-        // Total arriving from the roots: one unit of each root, summed,
-        // removed parts excluded in diff mode.
-        const total = removed?.has(node.id) ? 0 : totalFromRoots(live, node.id);
-        lines.push(`  total from roots: ×${total}${removed?.has(node.id) ? " (removed)" : ""}`);
+    catch (e) {
+        // A qty overflow is data the pane can name, not a reason to die.
+        lines = [`${node.id} (${node.label})`, `  (${e.message})`];
     }
     cache.set(key, lines);
     return lines;
@@ -220,7 +238,7 @@ export function splashFrame(step, width = 96, height = 26) {
 }
 /** Shell completion script (bash / zsh / fish), printed by --completions. */
 export function completions(shell) {
-    const flags = "--print --json --no-splash --view --query --diff --exit-code --completions --help --version";
+    const flags = "--print --json --no-splash --view --query --of --diff --exit-code --theme --completions --help --version";
     const verbs = QUERY_VERBS.join(" ");
     if (shell === "bash")
         return [
@@ -229,6 +247,7 @@ export function completions(shell) {
             `  case $prev in --view) COMPREPLY=($(compgen -W "tree list timeline graph" -- $cur));;`,
             `    --query) COMPREPLY=($(compgen -W "${verbs}" -- $cur));;`,
             `    --completions) COMPREPLY=($(compgen -W "bash zsh fish" -- $cur));;`,
+            `    --theme) COMPREPLY=($(compgen -W "hc" -- $cur));;`,
             `    *) COMPREPLY=($(compgen -W "${flags}" -- $cur) $(compgen -f -X '!*.@(json|csv)' -- $cur));; esac`,
             "}",
             "complete -F _keifu_tui keifu-tui",
@@ -241,7 +260,8 @@ export function completions(shell) {
             "  '--view[view]:view:(tree list timeline graph)' \\",
             "  '--query[query verb]:verb:(" + verbs + ")' \\",
             "  '--diff[compare two files]:a:_files -g *.(json|csv)' '--exit-code[diff exits 1 on differences]' \\",
-            "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' \\",
+            "  '--theme[theme]:theme:(hc)' '--of[part for qty]:part:' \\",
+            "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' '--version[version]' \\",
             "  '*:data file:_files -g *.(json|csv)'",
         ].join("\n");
     return [
@@ -252,8 +272,11 @@ export function completions(shell) {
         `complete -c keifu-tui -l query -xa '${verbs}'`,
         "complete -c keifu-tui -l diff -rF",
         "complete -c keifu-tui -l exit-code -d 'diff exits 1 on differences'",
+        "complete -c keifu-tui -l theme -xa 'hc'",
+        "complete -c keifu-tui -l of -r",
         "complete -c keifu-tui -l completions -xa 'bash zsh fish'",
         "complete -c keifu-tui -l help",
+        "complete -c keifu-tui -l version",
     ].join("\n");
 }
 export function parseArgs(argv) {
@@ -269,6 +292,8 @@ export function parseArgs(argv) {
         else if (a === "--json")
             args.json = true;
         else if (a === "--query") {
+            if (args.query)
+                throw new Error("--query given twice");
             const verb = argv[++i];
             if (!QUERY_VERBS.includes(verb))
                 throw new Error(`unknown query verb: ${String(verb)} (use ${QUERY_VERBS.join(" | ")})`);
@@ -289,6 +314,8 @@ export function parseArgs(argv) {
             }
         }
         else if (a === "--diff") {
+            if (args.diff)
+                throw new Error("--diff given twice");
             const [fa, fb] = [argv[i + 1], argv[i + 2]];
             if (!fa || !fb || fa.startsWith("--") || fb.startsWith("--"))
                 throw new Error("--diff needs two files: --diff <a.json> <b.json>");
@@ -297,10 +324,16 @@ export function parseArgs(argv) {
         }
         else if (a === "--no-splash")
             args.splash = false;
-        else if (a === "--theme")
-            args.theme = argv[++i];
-        else if (a.startsWith("--theme="))
-            args.theme = a.slice(8);
+        else if (a === "--theme" || a.startsWith("--theme=")) {
+            const v = a === "--theme" ? argv[++i] : a.slice(8);
+            // --theme used to swallow the next flag ("--theme --print" set the
+            // theme to "--print") and unknown themes were silently ignored.
+            if (!v || v.startsWith("--"))
+                throw new Error("--theme needs a value: --theme hc");
+            if (v !== "hc")
+                throw new Error(`unknown theme: ${v} (use hc)`);
+            args.theme = v;
+        }
         else if (a === "--exit-code")
             args.exitCode = true;
         else if (a === "--completions") {
@@ -326,6 +359,12 @@ export function parseArgs(argv) {
         else
             throw new Error(`unknown argument: ${a}`);
     }
+    if (args.diff && args.file)
+        throw new Error("--diff takes its two files; do not also give a data file");
+    if (args.diff && args.query)
+        throw new Error("--diff and --query cannot be combined");
+    if (args.exitCode && !args.diff)
+        throw new Error("--exit-code only goes with --diff");
     return args;
 }
 const HELP = `keifu-tui — the terminal layer for keifu
@@ -360,7 +399,7 @@ Exit codes: 0 ok · 1 data or query error · 2 usage error.
 Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
   PgUp / PgDn jump 10          g / G      top / bottom
-  m / click ●─◉  menu          i          import JSON
+  m / click ●─◉  menu          i          import file (JSON/CSV)
   /           search           n          next match
   Enter       re-root here     Backspace  back to all roots
   u           where-used tree  z / Space  fold / unfold
@@ -374,7 +413,7 @@ Data: the keifu grammar — { grammar?, nodes, edges, events?, dates? } JSON,
   or CSV (header id,label,kind,group,day,parent,qty,code,note).
 Same file as @taisukey/keifu. Zero runtime dependencies.`;
 export const MENU_ITEMS = [
-    { id: "import", label: "Import JSON…", shortcut: "i" },
+    { id: "import", label: "Import file…", shortcut: "i" },
     { id: "sep", label: "", separator: true },
     { id: "view:tree", label: "Tree view", shortcut: "1" },
     { id: "view:list", label: "List view", shortcut: "2" },
@@ -421,7 +460,7 @@ export const HELP_LINES = [
     "│  Tab, 1-4        switch view       │",
     "│  PgUp / PgDn     jump 10           │",
     "│  g / G           top / bottom      │",
-    "│  i               import JSON       │",
+    "│  i               import file       │",
     "│  / search, n     next match        │",
     "│  Enter / Bksp    re-root / back    │",
     "│  u               where-used tree   │",
@@ -557,7 +596,10 @@ function findNext(s, ctx, term, from) {
 function setView(s, ctx, v) {
     const next = { ...s, view: v };
     const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
-    return { ...next, selRow: t.selRow, selectedId: t.selectedId ?? s.selectedId };
+    // No fallback to the old id: a view with no node rows (timeline
+    // without day data) must not keep a selection its lines do not show
+    // (footer read 0/0, detail pane showed an unselected node).
+    return { ...next, selRow: t.selRow, selectedId: t.selectedId };
 }
 /** The one place rootId/reverse change: push/pop the nav stack and resync
  *  row+id against the new lines. */
@@ -618,7 +660,8 @@ export function step(s0, key, ctx) {
         if (key === "\x1b" || key === "\x03")
             return { ...s, mode: "main" };
         if (key === "\x7f" || key === "\x08")
-            return { ...s, promptText: s.promptText.slice(0, -1) };
+            // Drop a whole code point: slice(0, -1) left half a surrogate pair.
+            return { ...s, promptText: [...s.promptText].slice(0, -1).join("") };
         if (!key.startsWith("\x1b") && key >= " ")
             return { ...s, promptText: s.promptText + key };
         return unhandled;
@@ -794,7 +837,7 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
         if (state.mode === "help")
             lines = overlayLines(lines, HELP_LINES, 2, 4);
         if (state.mode === "prompt")
-            lines[lines.length - 1] = fit(` import JSON path: ${state.promptText}▮`, W);
+            lines[lines.length - 1] = fit(` import path: ${state.promptText}▮`, W);
         else if (state.mode === "search")
             lines[lines.length - 1] = fit(` /${state.promptText}▮`, W);
         else if (state.status)
@@ -957,6 +1000,11 @@ function main(argv) {
         console.error(`keifu-tui: ${e.message}`);
         return 2;
     }
+    const themeName = args.theme ?? process.env.KEIFU_THEME;
+    if (themeName !== undefined && themeName !== "hc") {
+        console.error(`keifu-tui: unknown theme: ${themeName} (use hc)`);
+        return 2;
+    }
     if (args.version) {
         console.log(`keifu-tui ${VERSION}`);
         return 0;
@@ -988,7 +1036,7 @@ function main(argv) {
             const status = diffIsEmpty(d) ? "diff: no differences"
                 : `diff: +${d.added.nodes.length} -${d.removed.nodes.length} ~${d.changed.nodes.length} nodes, ` +
                     `+${d.added.edges.length} -${d.removed.edges.length} ~${d.changed.edges.length} edges (marks in tree)`;
-            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, (args.theme ?? process.env.KEIFU_THEME) === "hc", marks, status, edgeMarks);
+            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, themeName === "hc", marks, status, edgeMarks);
             return 0;
         }
         console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
@@ -1013,7 +1061,7 @@ function main(argv) {
     }
     const dumb = process.env.TERM === "dumb";
     if (!args.print && !args.json && !dumb && process.stdout.isTTY) {
-        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, (args.theme ?? process.env.KEIFU_THEME) === "hc");
+        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, themeName === "hc");
         return 0;
     }
     if (args.json) {

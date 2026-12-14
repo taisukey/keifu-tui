@@ -101,7 +101,7 @@ test("frame header carries the persistent mini mark at the top-left", () => {
 
 test("menu lists import, the four views, splash, help and quit with shortcuts", () => {
   const box = menuLines(0).join("\n");
-  assert.match(box, /Import JSON…\s*\[i\]/);
+  assert.match(box, /Import file…\s*\[i\]/);
   assert.match(box, /Graph view\s*\[4\]/);
   assert.match(box, /Quit\s*\[q\]/);
   assert.ok(!box.includes("Icicle"));
@@ -727,12 +727,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.11\.0/);
+    assert.match(out, /wrapper ran 0\.11\.1/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.11.0");
+  assert.equal(out.trim(), "keifu-tui 0.11.1");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -954,4 +954,188 @@ test("0.11.0: CSV errors name the line", () => {
   assert.throws(() => parseCsv('id,label\na,"unterminated'), /csv line 2: unterminated quoted field/);
   assert.throws(() => parseCsv("id,label\na,A,extra"), /csv line 2: 3 fields for 2 columns/);
   assert.throws(() => parseCsv(""), /csv line 1: empty file/);
+});
+
+// ---- 検品10ループ (2026-12-15) ----
+import { fit } from "../dist/keifu-tui.js";
+
+test("検品1: loadData refuses mistyped fields by name; JSON BOM loads", () => {
+  const f = join(tmpdir(), "keifu-inspect1.json");
+  const load = (obj) => { writeFileSync(f, typeof obj === "string" ? obj : JSON.stringify(obj)); return loadData(f); };
+  try {
+    assert.deepEqual(load("\uFEFF{\"nodes\":[],\"edges\":[]}"), { nodes: [], edges: [] });
+    assert.throws(() => load({ nodes: [{ id: "", label: "A" }], edges: [] }), /nodes\[0\]\.id must not be empty/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", kind: 5 }], edges: [] }), /nodes\[0\]\.kind must be a string/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", group: {} }], edges: [] }), /nodes\[0\]\.group must be a string/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", day: "1" }], edges: [] }), /nodes\[0\]\.day must be a finite number/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", superseded: "yes" }], edges: [] }), /superseded must be a boolean/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", meta: [] }], edges: [] }), /meta must be an object/);
+    // meta.code as a number used to load, then crash searchNodes
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A", meta: { code: 123 } }], edges: [] }), /meta\.code must be a string/);
+    assert.throws(() => load({ nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      edges: [{ from: "a", to: "b", label: 5 }] }), /edges\[0\]\.label must be a string/);
+    assert.throws(() => load({ nodes: [], edges: [], events: [{ day: 1, text: "x", node: 5 }] }),
+      /events\[0\]\.node must be a string/);
+    // extra meta fields stay legal (grammar is open there)
+    assert.equal(load({ nodes: [{ id: "a", label: "A", meta: { custom: 1 } }], edges: [] }).nodes[0].meta.custom, 1);
+  } finally { unlinkSync(f); }
+  // direct-API data with a mistyped code must not crash search either
+  assert.deepEqual(searchNodes({ nodes: [{ id: "a", label: "A", meta: { code: 123 } }], edges: [] }, "1"), []);
+});
+
+test("検品2: CSV quoted-field edges — junk after a quote is named, spaces are tolerated", () => {
+  assert.throws(() => parseCsv('id,label\na,"A"x\n'), /csv line 2: unexpected "x" after a quoted field/);
+  assert.equal(parseCsv('id,label\na, "A,B"\n').nodes[0].label, "A,B"); // space before the quote
+  assert.equal(parseCsv('id,label\na,"A" \n').nodes[0].label, "A"); // space after the quote
+  assert.equal(parseCsv('id,label\na,""\n').nodes[0].label, "a"); // empty quoted label merges as absent
+});
+
+test("検品3: diff ~ mark lands on the parallel edge that actually changed", () => {
+  const nodes = [{ id: "r", label: "R" }, { id: "p", label: "P" }];
+  const a = { nodes, edges: [{ from: "r", to: "p", qty: 2, label: "keep" }, { from: "r", to: "p", qty: 3, label: "old" }] };
+  const b = { nodes, edges: [{ from: "r", to: "p", qty: 2, label: "keep" }, { from: "r", to: "p", qty: 3, label: "new" }] };
+  const m = mergeDiff(a, b);
+  const lines = treeLines(m.data, { edgeMarks: m.edgeMarks }).map((l) => l.text);
+  assert.ok(lines.some((l) => l.includes("P ×2 — keep") && !l.includes("~")), lines.join(" / "));
+  assert.ok(lines.some((l) => l.includes("~ P ×3 — new")), lines.join(" / "));
+});
+
+test("検品4: path to self is the zero-edge path; exactly 100 paths is not capped", () => {
+  const d = { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] };
+  assert.deepEqual(findPath(d, "a", "a"), { path: ["a"], alternatives: 0, capped: false });
+  assert.match(runQuery(d, "path", ["a", "a"], false), /shortest, 0 edges/);
+  const layered = (mids) => {
+    const nodes = [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges = [];
+    for (let i = 0; i < mids; i++) {
+      nodes.push({ id: "x" + i, label: "X" + i });
+      edges.push({ from: "a", to: "x" + i }, { from: "x" + i, to: "b" });
+    }
+    return { nodes, edges };
+  };
+  assert.deepEqual(
+    (({ alternatives, capped }) => ({ alternatives, capped }))(findPath(layered(100), "a", "b")),
+    { alternatives: 99, capped: false });
+  assert.deepEqual(
+    (({ alternatives, capped }) => ({ alternatives, capped }))(findPath(layered(101), "a", "b")),
+    { alternatives: 99, capped: true });
+});
+
+test("検品5: qty overflow is named, never ×Infinity or JSON null", () => {
+  const d = { nodes: [{ id: "r", label: "R" }, { id: "a", label: "A" }, { id: "b", label: "B" }],
+    edges: [{ from: "r", to: "a", qty: 1e308 }, { from: "a", to: "b", qty: 1e308 }] };
+  assert.throws(() => qtyRollup(d, "r"), /qty overflow at "b"/);
+  assert.throws(() => runQuery(d, "qty", ["r"], true), /qty overflow/);
+  assert.throws(() => totalFromRoots(d, "b"), /qty overflow/);
+  // the pane names it instead of crashing the TUI
+  const lines = detailTabLines(d, d.nodes[0], "needs");
+  assert.match(lines.join("\n"), /qty overflow at "b"/);
+});
+
+test("検品6: emoji modifiers / ZWNJ / variation selectors are zero-width; fit never overflows", () => {
+  assert.equal(strWidth("👍🏽"), 2); // base + skin tone = one glyph
+  assert.equal(strWidth("a\u200cb"), 2); // ZWNJ does not advance
+  assert.equal(strWidth("✈︎"), 1); // text presentation selector
+  assert.equal(strWidth("1️⃣"), 2); // keycap sequence
+  assert.equal(strWidth("🇯🇵"), 2); // flag pair is one glyph
+  assert.equal(fit("ab", 0), "");
+  assert.equal(strWidth(fit("👍🏽x", 2)), 2);
+  assert.equal(fit("aあ", 2), "a…");
+  for (const [s, w] of [["hello!", 5], ["あいうえお", 5], ["👍🏽👍🏽👍🏽", 4], ["abc", 1]])
+    assert.equal(strWidth(fit(s, w)), w, `${s} @ ${w}`);
+});
+
+test("検品7: view with no node rows keeps no phantom selection; prompt backspace is code-point safe", () => {
+  const d = { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] };
+  let s = step(initialUiState(d, "tree"), "3", { data: d }); // timeline, no day data
+  assert.equal(s.view, "timeline");
+  assert.equal(s.selectedId, undefined);
+  s = step(s, "1", { data: d });
+  assert.equal(s.selectedId, "a"); // resyncs to the first node row
+  let p = step(initialUiState(d, "tree"), "i", { data: d });
+  p = step(p, "😀", { data: d });
+  p = step(p, "\x7f", { data: d });
+  assert.equal(p.promptText, "");
+});
+
+test("検品7: detail pane cache is keyed by the marks themselves", () => {
+  const d = { nodes: [{ id: "r", label: "R" }, { id: "a", label: "A" }, { id: "b", label: "B" }],
+    edges: [{ from: "r", to: "a" }, { from: "r", to: "b" }] };
+  const node = d.nodes[0];
+  const first = detailTabLines(d, node, "needs", new Map([["a", "removed"]])).join("\n");
+  const second = detailTabLines(d, node, "needs", new Map([["b", "removed"]])).join("\n");
+  assert.match(first, /removed \(not counted\):\n  - a/);
+  assert.match(second, /removed \(not counted\):\n  - b/);
+});
+
+test("検品8: query output — where-used cap is announced, via is shortest-path evidence, empty search refused", () => {
+  const nodes = [{ id: "p", label: "P" }], edges = [];
+  for (let i = 0; i < 35; i++) { nodes.push({ id: "u" + i, label: "U" + i }); edges.push({ from: "u" + i, to: "p" }); }
+  const out = runQuery({ nodes, edges }, "where-used", ["p"], false);
+  assert.match(out, /… and 5 more \(all with --json\)/);
+  assert.match(out, /35 direct users/);
+  const d = { nodes: ["r", "a", "b", "c"].map((id) => ({ id, label: id })),
+    edges: [{ from: "r", to: "a" }, { from: "r", to: "b" }, { from: "a", to: "c" }, { from: "b", to: "c" }, { from: "c", to: "b" }] };
+  const hits = descendants(d, "r");
+  assert.deepEqual(hits.find((h) => h.id === "b").via, [{ from: "r", to: "b" }]); // not c -> b
+  assert.equal(hits.find((h) => h.id === "c").via.length, 2); // both shortest parents
+  assert.throws(() => runQuery(d, "search", [""], false), /search needs a term/);
+});
+
+test("検品8: dangling edges do not hide nodes from roots/leaves/stats/tree", () => {
+  const d = { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+    edges: [{ from: "ghost", to: "a" }, { from: "b", to: "ghost2" }] };
+  assert.deepEqual(roots(d).map((n) => n.id), ["a", "b"]);
+  assert.deepEqual(leaves(d).map((n) => n.id), ["a", "b"]);
+  const st = stats(d);
+  assert.equal(st.roots, 2); assert.equal(st.leaves, 2); assert.equal(st.multiParent, 0);
+  assert.deepEqual(treeLines(d).map((l) => l.nodeId), ["a", "b"]);
+  // a reverse tree without a root starts from the leaves
+  const chain = { nodes: ["r", "a", "b"].map((id) => ({ id, label: id })),
+    edges: [{ from: "r", to: "a" }, { from: "a", to: "b" }] };
+  assert.deepEqual(treeLines(chain, { reverse: true }).map((l) => l.nodeId), ["b", "a", "r"]);
+});
+
+test("検品9: CLI arguments refuse silent swallowing; completions cover every flag", () => {
+  assert.throws(() => parseArgs(["f.json", "--theme"]), /--theme needs a value/);
+  assert.throws(() => parseArgs(["f.json", "--theme", "--print"]), /--theme needs a value/);
+  assert.throws(() => parseArgs(["f.json", "--theme", "neon"]), /unknown theme: neon/);
+  assert.throws(() => parseArgs(["f.json", "--theme="]), /--theme needs a value/);
+  assert.equal(parseArgs(["f.json", "--theme=hc"]).theme, "hc");
+  assert.throws(() => parseArgs(["f.json", "--query", "stats", "--query", "roots"]), /--query given twice/);
+  assert.throws(() => parseArgs(["--diff", "a.json", "b.json", "--diff", "c.json", "d.json"]), /--diff given twice/);
+  assert.throws(() => parseArgs(["other.json", "--diff", "a.json", "b.json"]), /do not also give a data file/);
+  assert.throws(() => parseArgs(["--diff", "a.json", "b.json", "--query", "stats"]), /cannot be combined/);
+  assert.throws(() => parseArgs(["f.json", "--exit-code"]), /--exit-code only goes with --diff/);
+  for (const shell of ["bash", "zsh", "fish"]) {
+    const c = completions(shell);
+    for (const flag of ["theme", "version", "of", "diff", "query", "completions"])
+      assert.ok(c.includes(flag), `${shell} completion misses ${flag}`);
+  }
+  // KEIFU_THEME typo is a usage error (exit 2), not a silent default
+  let code = 0;
+  try {
+    execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--print"],
+      { encoding: "utf8", env: { ...process.env, KEIFU_THEME: "neon" } });
+  } catch (e) { code = e.status; }
+  assert.equal(code, 2);
+});
+
+test("検品10: timeline with many distinct days stays linear", () => {
+  const nodes = [], events = [];
+  for (let i = 0; i < 50000; i++) {
+    nodes.push({ id: "n" + i, label: "N" + i, day: i });
+    events.push({ day: i, text: "e" + i });
+  }
+  const t0 = Date.now();
+  const lines = renderTimeline({ nodes, edges: [], events }).split("\n");
+  const ms = Date.now() - t0;
+  assert.equal(lines.length, 150000);
+  assert.equal(lines[0], "Day 0");
+  assert.equal(lines.at(-1), "  • N49999");
+  assert.ok(ms < 3000, `timeline 50k days took ${ms}ms (quadratic filter was ~15s)`);
+  // list group order is by name, unchanged
+  const listed = renderList({ nodes: [
+    { id: "a", label: "A", group: "10" }, { id: "b", label: "B", group: "2" }, { id: "c", label: "C", group: "a" },
+  ], edges: [] });
+  assert.deepEqual(listed.split("\n").filter((l) => l.startsWith("##")), ["## 10", "## 2", "## a"]);
 });

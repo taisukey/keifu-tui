@@ -94,9 +94,14 @@ export function treeLines(data, opts = {}) {
     const { byId, children, parents } = index(data);
     const nextEdges = (id) => (opts.reverse ? parents.get(id) : children.get(id)) ?? [];
     const nextId = (e) => (opts.reverse ? e.from : e.to);
+    // Roots are nodes with no resolved parent (a dangling edge must not
+    // hide a node from the tree); a reverse tree without a root starts
+    // from the leaves, or it would show only isolated roots.
     const roots = opts.rootId && byId.has(opts.rootId)
         ? [byId.get(opts.rootId)]
-        : data.nodes.filter((n) => !(parents.get(n.id)?.length));
+        : data.nodes.filter((n) => opts.reverse
+            ? !(children.get(n.id) ?? []).some((e) => byId.has(e.to))
+            : !(parents.get(n.id) ?? []).some((e) => byId.has(e.from)));
     const out = [];
     const expanded = new Set();
     const stack = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
@@ -136,18 +141,20 @@ export function treeLines(data, opts = {}) {
     return out;
 }
 export function listLines(data) {
-    const { children, parents } = index(data);
+    const { byId, children, parents } = index(data);
     const groups = new Map();
     for (const n of data.nodes) {
         const g = n.group ?? n.kind ?? "(ungrouped)";
         (groups.get(g) ?? groups.set(g, []).get(g)).push(n);
     }
     const lines = [];
-    for (const [g, nodes] of [...groups.entries()].sort()) {
+    // Sort by group name only: the default sort stringifies each entry,
+    // node objects and all, on every comparison.
+    for (const [g, nodes] of [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
         lines.push({ text: `## ${g}` });
         for (const n of nodes) {
-            const out = children.get(n.id)?.length ?? 0;
-            const into = parents.get(n.id)?.length ?? 0;
+            const out = (children.get(n.id) ?? []).filter((e) => byId.has(e.to)).length;
+            const into = (parents.get(n.id) ?? []).filter((e) => byId.has(e.from)).length;
             const role = n.meta?.role ? ` — ${n.meta.role}` : "";
             lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})`, nodeId: n.id });
         }
@@ -155,21 +162,25 @@ export function listLines(data) {
     return lines;
 }
 export function timelineLines(data) {
-    const days = new Set();
+    // Bucket by day in one pass: filtering all nodes/events per day was
+    // quadratic (20k distinct days ≈ 2.4s).
+    const byDay = new Map();
+    const bucket = (d) => byDay.get(d) ?? byDay.set(d, { events: [], nodes: [] }).get(d);
     for (const n of data.nodes)
         if (n.day != null)
-            days.add(n.day);
+            bucket(n.day).nodes.push(n);
     for (const e of data.events ?? [])
-        days.add(e.day);
-    if (!days.size)
+        bucket(e.day).events.push(e);
+    if (!byDay.size)
         return [{ text: "(no day data — nodes and events carry no `day`)" }];
     const lines = [];
-    for (const d of [...days].sort((a, b) => a - b)) {
+    for (const d of [...byDay.keys()].sort((a, b) => a - b)) {
         const date = data.dates?.[d] ? ` ${data.dates[d]}` : "";
         lines.push({ text: `Day ${d}${date}` });
-        for (const ev of (data.events ?? []).filter((e) => e.day === d))
+        const { events, nodes } = byDay.get(d);
+        for (const ev of events)
             lines.push({ text: `  ★ ${ev.text}` });
-        for (const n of data.nodes.filter((n) => n.day === d))
+        for (const n of nodes)
             lines.push({ text: `  • ${label(n)}`, nodeId: n.id });
     }
     return lines;
@@ -228,8 +239,16 @@ export function charWidth(cp) {
         return 0;
     if (cp < 32 || (cp >= 0x7f && cp < 0xa0))
         return 0;
-    if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a || cp === 0xfe0f)
+    if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a)
         return 0; // combining marks (incl. NFD kana voicing)
+    if (cp >= 0xfe00 && cp <= 0xfe0f)
+        return 0; // variation selectors (text/emoji presentation)
+    if (cp === 0x200c || cp === 0x200d)
+        return 0; // ZWNJ / ZWJ join, they do not advance
+    if (cp >= 0x1f3fb && cp <= 0x1f3ff)
+        return 0; // emoji skin-tone modifiers ride the base glyph
+    if (cp >= 0x20d0 && cp <= 0x20f0)
+        return 0; // combining enclosing marks (keycaps)
     if ((cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
         (cp >= 0x2e80 && cp <= 0xa4cf) || // CJK radicals … Yi
         (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
@@ -247,14 +266,19 @@ const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
 export function strWidth(s) {
     let w = 0;
-    if (segmenter && s.includes("\u200d")) {
+    if (segmenter && (s.includes("\u200d") || s.includes("\u20e3") || /[\u{1f1e6}-\u{1f1ff}]/u.test(s))) {
         for (const { segment } of segmenter.segment(s)) {
             // A ZWJ sequence (family emoji) renders as one glyph: widest part wins.
+            // Keycap sequences and regional-indicator flag pairs are one
+            // double-width glyph, however many code points they carry.
             if (segment.includes("\u200d")) {
                 let m = 0;
                 for (const ch of segment)
                     m = Math.max(m, charWidth(ch.codePointAt(0)));
                 w += m;
+            }
+            else if (segment.includes("\u20e3") || /^[\u{1f1e6}-\u{1f1ff}]+$/u.test(segment)) {
+                w += 2;
             }
             else {
                 for (const ch of segment)
@@ -269,24 +293,26 @@ export function strWidth(s) {
 }
 const visLen = (s) => strWidth(s);
 export function fit(s, w) {
+    if (w <= 0)
+        return "";
     // Single pass, stops at the pane edge: a deep tree line can be 100k
     // columns long and must not be measured whole per frame.
     let out = "";
     let used = 0;
-    let lastCh = "", lastCw = 0;
     for (const ch of s) {
         const cw = charWidth(ch.codePointAt(0));
         if (used + cw > w) {
-            if (used >= w && lastCh) {
-                out = out.slice(0, -lastCh.length);
-                used -= lastCw;
+            // Make room for the ellipsis, dropping trailing zero-width marks
+            // with their base glyph (👍🏽 at width 2 used to overflow to 3).
+            while (used > w - 1 && out) {
+                const last = [...out].at(-1);
+                out = out.slice(0, -last.length);
+                used -= charWidth(last.codePointAt(0));
             }
             return out + "…" + " ".repeat(Math.max(0, w - used - 1));
         }
         out += ch;
         used += cw;
-        lastCh = ch;
-        lastCw = cw;
     }
     return out + " ".repeat(w - used);
 }
@@ -336,7 +362,11 @@ function walk(data, id, up) {
                 const edge = data.edges[e];
                 const list = via.get(other);
                 if (list) {
-                    if (!list.some((v) => v.from === edge.from && v.to === edge.to))
+                    // Evidence means a shortest path: an edge arriving from a
+                    // deeper layer (c -> b where b is depth 1, c depth 2) is not
+                    // how b was reached and must not be listed as via.
+                    if (depthOf[other] === depth &&
+                        !list.some((v) => v.from === edge.from && v.to === edge.to))
                         list.push({ from: edge.from, to: edge.to });
                     continue;
                 }
@@ -405,6 +435,9 @@ export function qtyRollup(data, id) {
             if (w < 0)
                 continue;
             amount[w] += amount[v] * g.qty[e];
+            // Overflow used to surface as ×Infinity in text and null in JSON.
+            if (!Number.isFinite(amount[w]))
+                throw new Error(`qty overflow at "${data.nodes[w].id}": the roll-up exceeds finite numbers`);
             if (--indeg[w] === 0)
                 queue.push(w);
         }
@@ -467,6 +500,8 @@ export function totalFromRoots(data, id) {
             if (p < 0)
                 continue;
             f[p] += g.qty[e] * f[v];
+            if (!Number.isFinite(f[p]))
+                throw new Error(`qty overflow at "${data.nodes[p].id}": the total from roots exceeds finite numbers`);
             if (--kidsIn[p] === 0)
                 queue.push(p);
         }
@@ -486,6 +521,8 @@ export function descendants(data, id) { return walk(data, id, false); }
 export function findPath(data, a, b) {
     requireNode(data, a);
     requireNode(data, b);
+    if (a === b)
+        return { path: [a], alternatives: 0, capped: false };
     const { children } = index(data);
     const bfs = (from, to) => {
         const prev = new Map([[from, ""]]);
@@ -581,20 +618,34 @@ export function findPath(data, a, b) {
     }
     if (!path)
         return { path: [], alternatives: 0, capped: false };
-    const total = countPaths(dir[0], dir[1], 99);
-    return { path, alternatives: Math.max(0, Math.min(total, 100) - 1), capped: total > 99 };
+    // Count one past the display cap so exactly 100 paths reads "99 other
+    // paths", not "99+": capped means strictly more than shown.
+    const total = countPaths(dir[0], dir[1], 100);
+    return { path, alternatives: Math.min(total, 100) - 1, capped: total > 100 };
 }
 export function searchNodes(data, term) {
     const t = term.toLowerCase();
-    return data.nodes.filter((n) => n.id.toLowerCase().includes(t) || n.label.toLowerCase().includes(t) || (n.meta?.code ?? "").toLowerCase().includes(t));
+    return data.nodes.filter((n) => n.id.toLowerCase().includes(t) || n.label.toLowerCase().includes(t) ||
+        (typeof n.meta?.code === "string" && n.meta.code.toLowerCase().includes(t)));
 }
 export function roots(data) {
     const g = csr(data);
-    return data.nodes.filter((_, i) => g.radjOff[i + 1] - g.radjOff[i] === 0);
+    // Resolved parents only: a dangling edge does not make a node non-root.
+    return data.nodes.filter((_, i) => {
+        for (let k = g.radjOff[i]; k < g.radjOff[i + 1]; k++)
+            if (g.from[g.radj[k]] >= 0)
+                return false;
+        return true;
+    });
 }
 export function leaves(data) {
     const g = csr(data);
-    return data.nodes.filter((_, i) => g.adjOff[i + 1] - g.adjOff[i] === 0);
+    return data.nodes.filter((_, i) => {
+        for (let k = g.adjOff[i]; k < g.adjOff[i + 1]; k++)
+            if (g.to[g.adj[k]] >= 0)
+                return false;
+        return true;
+    });
 }
 export function stats(data) {
     const g = csr(data);
@@ -602,7 +653,6 @@ export function stats(data) {
     const indeg = new Int32Array(nn);
     let rootCount = 0, leafCount = 0, multiParent = 0;
     for (let i = 0; i < nn; i++) {
-        const parents = g.radjOff[i + 1] - g.radjOff[i];
         // Count only parents that resolve to a node (dangling edges excluded,
         // matching the pre-CSR behaviour).
         let resolved = 0;
@@ -610,11 +660,15 @@ export function stats(data) {
             if (g.from[g.radj[k]] >= 0)
                 resolved++;
         indeg[i] = resolved;
-        if (parents === 0)
+        if (resolved === 0)
             rootCount++;
-        if (g.adjOff[i + 1] - g.adjOff[i] === 0)
+        let resolvedKids = 0;
+        for (let k = g.adjOff[i]; k < g.adjOff[i + 1]; k++)
+            if (g.to[g.adj[k]] >= 0)
+                resolvedKids++;
+        if (resolvedKids === 0)
             leafCount++;
-        if (parents > 1)
+        if (resolved > 1)
             multiParent++;
     }
     const depth = new Int32Array(nn);
@@ -700,6 +754,8 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             return detail(data, node).split("\n").map((l) => fit(l, width).trimEnd()).join("\n");
         }
         case "search": {
+            if (!args[0])
+                throw new Error("search needs a term (an empty term would match every node)");
             const found = searchNodes(data, args[0]);
             if (json)
                 return JSON.stringify({ schema: SCHEMA_VERSION, query: "search", term: args[0], count: found.length, results: found.map(brief) }, null, 1);
@@ -718,6 +774,8 @@ export function runQuery(data, verb, args, json, width = 100, opts = {}) {
             if (json)
                 return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: used.length, results: used }, null, 1);
             const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
+            if (used.length > HUMAN_CAP)
+                lines.push(`  … and ${used.length - HUMAN_CAP} more (all with --json)`);
             return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
                 `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
         }
@@ -934,13 +992,26 @@ export function mergeDiff(a, b) {
         edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "added" });
     for (const e of d.removed.edges)
         edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "removed" });
+    // Index b's edges by endpoints once: a find() per changed edge made
+    // mergeDiff quadratic (20k label changes ≈ 1.3s), and taking the first
+    // parallel edge put the ~ mark on the wrong line when only a later
+    // parallel edge changed. Claim the candidate whose fields match the
+    // new values; each b edge is claimed at most once.
+    const bByEnds = new Map();
+    for (const e of b.edges)
+        (bByEnds.get(edgeKey(e)) ?? bByEnds.set(edgeKey(e), []).get(edgeKey(e))).push(e);
+    const claimed = new Set();
     for (const c of d.changed.edges) {
         const newQty = (c.fields.qty?.[1] ?? undefined);
         const oldQty = (c.fields.qty?.[0] ?? undefined);
         const note = c.fields.qty ? `×${oldQty ?? 1}→×${newQty ?? 1}` : undefined;
+        const candidates = (bByEnds.get(edgeKey(c)) ?? []).filter((e) => !claimed.has(e));
+        const match = candidates.find((e) => EDGE_FIELDS.every((f) => !(f in c.fields) || (e[f] ?? null) === c.fields[f][1])) ?? candidates[0];
+        if (match)
+            claimed.add(match);
         // The merged tree carries the new edge, so key by its new qty; when
-        // qty did not change, find the surviving edge's qty in b.
-        const qty = c.fields.qty ? newQty : b.edges.find((e) => e.from === c.from && e.to === c.to)?.qty;
+        // qty did not change, the claimed edge's qty is the key.
+        const qty = c.fields.qty ? newQty : match?.qty;
         edgeMarks.set(edgeMarkKey(c.from, c.to, qty), { status: "changed", ...(note ? { note } : {}) });
     }
     const nodes = [...b.nodes, ...d.removed.nodes];
@@ -984,8 +1055,8 @@ const CSV_COLUMNS = ["id", "label", "kind", "group", "day", "parent", "qty", "co
 /** Split CSV text into records with their 1-based start lines. */
 function csvRecords(text) {
     const records = [];
-    let fields = [], field = "", quoted = false, line = 1, startLine = 1;
-    const endRecord = () => { fields.push(field); field = ""; records.push({ fields, line: startLine }); fields = []; };
+    let fields = [], field = "", quoted = false, afterQuote = false, line = 1, startLine = 1;
+    const endRecord = () => { fields.push(field); field = ""; afterQuote = false; records.push({ fields, line: startLine }); fields = []; };
     for (let i = 0; i < text.length; i++) {
         const ch = text[i];
         if (quoted) {
@@ -994,8 +1065,10 @@ function csvRecords(text) {
                     field += '"';
                     i++;
                 }
-                else
+                else {
                     quoted = false;
+                    afterQuote = true;
+                }
             }
             else {
                 if (ch === "\n")
@@ -1003,11 +1076,18 @@ function csvRecords(text) {
                 field += ch;
             }
         }
-        else if (ch === '"' && field === "")
+        else if (afterQuote && ch !== "," && ch !== "\n" && ch !== "\r" && ch !== " " && ch !== "\t") {
+            // `"A"x` used to load as the label `Ax`, silently repaired.
+            throw new Error(`csv line ${startLine}: unexpected "${ch}" after a quoted field`);
+        }
+        else if (ch === '"' && field.trim() === "" && !afterQuote) {
+            field = "";
             quoted = true;
+        }
         else if (ch === ",") {
             fields.push(field);
             field = "";
+            afterQuote = false;
         }
         else if (ch === "\n" || ch === "\r") {
             if (ch === "\r" && text[i + 1] === "\n")
@@ -1016,12 +1096,12 @@ function csvRecords(text) {
             line++;
             startLine = line;
         }
-        else
+        else if (!afterQuote)
             field += ch;
     }
     if (quoted)
         throw new Error(`csv line ${startLine}: unterminated quoted field`);
-    if (field !== "" || fields.length)
+    if (field !== "" || fields.length || afterQuote)
         endRecord();
     return records;
 }
@@ -1094,7 +1174,7 @@ export function loadData(path) {
     // anything else is CSV.
     if (/\.csv$/i.test(path) || (path === "-" && !text.trimStart().startsWith("{")))
         return stripControls(parseCsv(text));
-    const raw = stripControls(JSON.parse(text));
+    const raw = stripControls(JSON.parse(text.replace(/^\uFEFF/, "")));
     if (typeof raw !== "object" || raw === null)
         throw new Error("data must be a JSON object");
     const d = raw;
@@ -1105,6 +1185,22 @@ export function loadData(path) {
     d.nodes.forEach((n, i) => {
         if (typeof n !== "object" || n === null || typeof n.id !== "string" || typeof n.label !== "string")
             throw new Error(`nodes[${i}] needs string \`id\` and \`label\``);
+        if (n.id === "")
+            throw new Error(`nodes[${i}].id must not be empty`);
+        for (const f of ["kind", "group"])
+            if (n[f] !== undefined && typeof n[f] !== "string")
+                throw new Error(`nodes[${i}].${f} must be a string`);
+        if (n.day !== undefined && (typeof n.day !== "number" || !Number.isFinite(n.day)))
+            throw new Error(`nodes[${i}].day must be a finite number`);
+        if (n.superseded !== undefined && typeof n.superseded !== "boolean")
+            throw new Error(`nodes[${i}].superseded must be a boolean`);
+        if (n.meta !== undefined) {
+            if (typeof n.meta !== "object" || n.meta === null || Array.isArray(n.meta))
+                throw new Error(`nodes[${i}].meta must be an object`);
+            for (const f of ["code", "note", "role"])
+                if (n.meta[f] !== undefined && typeof n.meta[f] !== "string")
+                    throw new Error(`nodes[${i}].meta.${f} must be a string`);
+        }
     });
     d.edges.forEach((e, i) => {
         if (typeof e !== "object" || e === null || typeof e.from !== "string" || typeof e.to !== "string")
@@ -1113,6 +1209,9 @@ export function loadData(path) {
             throw new Error(`edges[${i}].qty must be a finite number`);
         if (e.day !== undefined && (typeof e.day !== "number" || !Number.isFinite(e.day)))
             throw new Error(`edges[${i}].day must be a finite number`);
+        for (const f of ["label", "type"])
+            if (e[f] !== undefined && typeof e[f] !== "string")
+                throw new Error(`edges[${i}].${f} must be a string`);
     });
     if (d.events !== undefined) {
         if (!Array.isArray(d.events))
@@ -1120,6 +1219,8 @@ export function loadData(path) {
         d.events.forEach((ev, i) => {
             if (typeof ev !== "object" || ev === null || typeof ev.day !== "number" || !Number.isFinite(ev.day) || typeof ev.text !== "string")
                 throw new Error(`events[${i}] needs a finite number \`day\` and string \`text\``);
+            if (ev.node !== undefined && typeof ev.node !== "string")
+                throw new Error(`events[${i}].node must be a string`);
         });
     }
     if (d.dates !== undefined) {

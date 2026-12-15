@@ -23,7 +23,7 @@
 
 keifu is a family built on one grammar — `nodes` / `edges` / `day` / `group` — with a renderer for each role: 2D to read, 3D to look at, static output to print. keifu-tui adds the terminal renderer: to check a lineage or a BOM over SSH or in an agent session, with no browser.
 
-Written in TypeScript. Zero runtime dependencies. Two files — a query core (`@taisukey/keifu-tui/core`, 13.1 KB gzipped) and the terminal shell — 25.7 KB gzipped together.
+Written in TypeScript. Zero runtime dependencies. Two files — a query core (`@taisukey/keifu-tui/core`, 15.8 KB gzipped) and the terminal shell — 30.7 KB gzipped together.
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 
@@ -108,7 +108,7 @@ A working example ships in `examples/sample-parts.json`. The `"grammar": 1` fiel
 
 In a terminal, keifu-tui opens with a short splash — the window-and-tree mark draws itself in, then shrinks to a mini mark (●─◉) at the top-left of the main screen. The full-screen TUI lives in the alternate screen: a header with view tabs and counts, a left pane with the current view, a right pane with the selected node's detail, and a key bar at the bottom. The selection is highlighted and the detail pane follows it. The screen redraws on resize and scrolls to keep the selection visible.
 
-Clicking the mini mark (or pressing `m`) opens a Finder-style menu: import another JSON file on the spot, switch views, replay the splash, open help, or quit — every item with its shortcut shown. The mouse wheel scrolls the selection.
+Clicking the mini mark (or pressing `m`) opens a Finder-style menu: import another JSON file on the spot, switch views, replay the splash, open help, or quit — every item with its shortcut shown. The mouse wheel scrolls the view without moving the selection; click a row to select it, double-click to re-root.
 
 ## Keys (interactive)
 

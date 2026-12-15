@@ -1,0 +1,420 @@
+{
+ "conformance": 1,
+ "note": "Canonical copy: keifu-tui examples/conformance.json. Copies in keifu/ohgi/holon tests/ must match sha256 in their conformance test. Semantics: core (keifu-tui 0.12.0).",
+ "unchanged": {
+  "case": "ok-sample",
+  "root": "proj",
+  "part": "clip",
+  "totalQty": 4,
+  "edgeCount": 8
+ },
+ "cases": [
+  {
+   "name": "ok-sample",
+   "expect": "accept",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "proj",
+      "label": "Project",
+      "kind": "root",
+      "group": "design",
+      "day": 0,
+      "meta": {
+       "code": "PRJ",
+       "role": "Project root",
+       "phase": "design"
+      }
+     },
+     {
+      "id": "eng",
+      "label": "Engine assembly",
+      "kind": "assembly",
+      "group": "design",
+      "day": 0,
+      "meta": {
+       "code": "ENG-000",
+       "role": "Engine assembly",
+       "phase": "design"
+      }
+     },
+     {
+      "id": "pst",
+      "label": "Piston",
+      "kind": "part",
+      "group": "proto",
+      "day": 1,
+      "meta": {
+       "code": "PST-201",
+       "role": "Piston",
+       "phase": "proto"
+      }
+     },
+     {
+      "id": "crk",
+      "label": "Crankshaft",
+      "kind": "assembly",
+      "group": "proto",
+      "day": 1,
+      "meta": {
+       "code": "CRK-100",
+       "role": "Crankshaft assembly",
+       "phase": "proto"
+      }
+     },
+     {
+      "id": "cyl",
+      "label": "Cylinder",
+      "kind": "part",
+      "group": "proto",
+      "day": 1,
+      "meta": {
+       "code": "CYL-110",
+       "role": "Cylinder block",
+       "phase": "proto"
+      }
+     },
+     {
+      "id": "clip",
+      "label": "Circlip",
+      "kind": "part",
+      "group": "verify",
+      "day": 2,
+      "meta": {
+       "code": "CLIP",
+       "role": "Shared fastener",
+       "phase": "verify"
+      }
+     },
+     {
+      "id": "gsk",
+      "label": "Gasket",
+      "kind": "part",
+      "group": "verify",
+      "day": 2,
+      "meta": {
+       "code": "GSK-050",
+       "role": "Sealing",
+       "phase": "verify"
+      }
+     },
+     {
+      "id": "blt",
+      "label": "Bolt M6",
+      "kind": "part",
+      "group": "verify",
+      "day": 2,
+      "meta": {
+       "code": "BLT-M6",
+       "role": "Shared fastener",
+       "phase": "verify"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "from": "proj",
+      "to": "eng",
+      "qty": 1,
+      "day": 0
+     },
+     {
+      "from": "eng",
+      "to": "pst",
+      "qty": 1,
+      "day": 1
+     },
+     {
+      "from": "eng",
+      "to": "crk",
+      "qty": 1,
+      "day": 1
+     },
+     {
+      "from": "eng",
+      "to": "cyl",
+      "qty": 1,
+      "day": 1
+     },
+     {
+      "from": "pst",
+      "to": "clip",
+      "qty": 2,
+      "day": 2
+     },
+     {
+      "from": "crk",
+      "to": "clip",
+      "qty": 2,
+      "day": 2
+     },
+     {
+      "from": "cyl",
+      "to": "gsk",
+      "qty": 1,
+      "day": 2
+     },
+     {
+      "from": "cyl",
+      "to": "blt",
+      "qty": 4,
+      "day": 2
+     }
+    ],
+    "dates": [
+     "2026-01-01",
+     "2026-01-02",
+     "2026-01-03"
+    ],
+    "events": [
+     {
+      "day": 0,
+      "text": "Design — the overall structure is defined"
+     },
+     {
+      "day": 1,
+      "text": "Prototype — components are added and revised"
+     },
+     {
+      "day": 2,
+      "text": "Verification — quantities are checked and adopted"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ok-grammar-absent",
+   "expect": "accept",
+   "data": {
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "qty": 2
+     }
+    ]
+   }
+  },
+  {
+   "name": "ok-qty-zero",
+   "expect": "accept",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "qty": 0
+     },
+     {
+      "from": "a",
+      "to": "c",
+      "qty": 1
+     }
+    ]
+   }
+  },
+  {
+   "name": "ok-duplicate-edge",
+   "expect": "accept",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "qty": 2
+     },
+     {
+      "from": "a",
+      "to": "b",
+      "qty": 2
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-duplicate-id",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "a",
+      "label": "A2"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b"
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-dangling",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "zzz"
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-cycle",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b"
+     },
+     {
+      "from": "b",
+      "to": "a"
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-qty-negative",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "qty": -1
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-grammar-2",
+   "expect": "reject",
+   "data": {
+    "grammar": 2,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b"
+     }
+    ]
+   }
+  }
+ ]
+}

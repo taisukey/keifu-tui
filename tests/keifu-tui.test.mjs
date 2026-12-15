@@ -1322,3 +1322,29 @@ test("0.12: qty --format csv — all rows, quoting, --of, conflicts named", () =
     /--format needs a value/);
   for (const sh of ["bash", "zsh", "fish"]) assert.match(completions(sh), /--format|format/);
 });
+
+// ---------- conformance: shared grammar fixture (core semantics) ----------
+test("conformance: shared fixture cases accept/reject as core rules", async () => {
+  const { createHash } = await import("node:crypto");
+  const { tmpdir } = await import("node:os");
+  const raw = readFileSync(join(root, "examples/conformance.json"), "utf8");
+  assert.equal(createHash("sha256").update(raw).digest("hex"),
+    "08c1535a278f9713d6b94b6073c09b711e86ddec5643cf818fe458fb01427d44",
+    "canonical fixture changed: update copies in keifu/ohgi/holon tests/");
+  const doc = JSON.parse(raw);
+  for (const c of doc.cases) {
+    const f = join(tmpdir(), "keifu-conformance-" + c.name + ".json");
+    writeFileSync(f, JSON.stringify(c.data));
+    let ok = true;
+    try {
+      const d = loadData(f);
+      if (validate(d).length) ok = false;
+    } catch { ok = false; } finally { unlinkSync(f); }
+    assert.equal(ok, c.expect === "accept", "core " + c.name);
+  }
+  // data unchanged: shared part total survives
+  const sampleCase = doc.cases.find((c) => c.name === doc.unchanged.case).data;
+  assert.equal(sampleCase.edges.length, doc.unchanged.edgeCount);
+  const { qtyOf } = await import("../dist/keifu-core.js");
+  assert.equal(qtyOf(sampleCase, doc.unchanged.root, doc.unchanged.part), doc.unchanged.totalQty);
+});

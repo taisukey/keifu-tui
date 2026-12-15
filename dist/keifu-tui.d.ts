@@ -94,6 +94,11 @@ export declare function selectionPayload(data: KeifuData, selectedId: string | u
  *  fails by name up front, not after a whole browsing session.
  *  Throws a named Error; writes nothing. */
 export declare function checkSelectOutPath(path: string): void;
+/** Remove any pre-existing selection file at startup. Contract:
+ *  no file = no selection yet. Without this, SIGKILL or a crash
+ *  (where no cancel payload can be written) would leave a stale
+ *  selection a reader could mistake for this run's. */
+export declare function clearSelectOut(path: string): void;
 /** Write the selection payload as one JSON line: tmp file in the same
  *  directory (O_EXCL, mode 600, unpredictable name), then rename over
  *  the target. A symlink at the target is refused, never followed. */

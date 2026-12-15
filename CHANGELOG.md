@@ -10,8 +10,13 @@
   mistaken for a fresh one. Combining it with
   `--query`/`--print`/`--json`/`--diff`, or running without a TTY, is
   a usage error (exit 2). A symlink at the target is refused by name,
-  never followed. The reducer now separates `quit` (confirm) from
-  `cancel` (Ctrl-C) as effects.
+  never followed (re-checked right before rename). At startup any
+  existing target file is removed: no file means no selection yet,
+  so SIGKILL/crash cannot leave a stale selection behind. Exit
+  codes: quit 0, cancel 130 (128+SIGINT; SIGTERM 143, SIGHUP 129);
+  signal handling is synchronous and re-entry-guarded. Devices such
+  as `/dev/null` are refused. The reducer now separates `quit`
+  (confirm) from `cancel` (Ctrl-C) as effects.
 - Fixed two polynomial-ReDoS spots flagged by CodeQL
   (`js/polynomial-redos`): trailing-whitespace trimming in `wrap` and
   `overlayLines` is now a linear manual scan. A 100k-space run that

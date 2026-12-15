@@ -84,9 +84,14 @@ TUI (a herdr pane, an agent): interactive only, and on quit (`q` or
 menu Quit) the selected node is written to `<file>` as one line of
 JSON, mode 600, atomically —
 `{"schema":1,"selected":"<id>","node":{"id":...,"label":...,"group":...,"day":...}}`
-(optional node fields appear only when present). Ctrl-C cancels and
-writes `{"schema":1,"selected":null}` instead, so a stale selection
-from an earlier run is never mistaken for a fresh one. Combining it
+(optional node fields appear only when present). At startup any
+existing `<file>` is removed — no file means no selection yet, even
+after SIGKILL or a crash. Ctrl-C cancels and writes
+`{"schema":1,"selected":null}` instead, so a stale selection from an
+earlier run is never mistaken for a fresh one. Exit codes: quit 0,
+cancel 130 (128+SIGINT; SIGTERM 143, SIGHUP 129). Devices such as
+`/dev/null` are refused: the contract needs a real file. Parallel
+panes must not share one `<file>`; give each instance its own path. Combining it
 with `--query`/`--print`/`--json`/`--diff`, or running without a TTY,
 is a usage error (exit 2); a symlink at `<file>` is refused by name,
 never followed.

@@ -14,7 +14,7 @@
  * Zero runtime dependencies. Interactive when stdout is a TTY,
  * plain print otherwise (pipe- and agent-friendly).
  */
-import { openSync, realpathSync, lstatSync, writeSync, closeSync, renameSync, unlinkSync, accessSync, constants as fsConstants } from "node:fs";
+import { openSync, fsyncSync, realpathSync, lstatSync, writeSync, closeSync, renameSync, unlinkSync, accessSync, constants as fsConstants } from "node:fs";
 import { dirname, basename, join as joinPath } from "node:path";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
@@ -407,7 +407,10 @@ Usage:
     written to <file> as one line of JSON, mode 600, atomically:
     {"schema":1,"selected":"<id>","node":{"id":...,"label":...}}.
     Ctrl-C (cancel) writes {"schema":1,"selected":null} instead, so a
-    stale selection is never mistaken for a fresh one. Combining it
+    stale selection is never mistaken for a fresh one. At startup any
+    existing <file> is removed: no file means no selection yet, even
+    after SIGKILL or a crash. Exit codes: quit 0, cancel 130
+    (128+SIGINT; SIGTERM 143, SIGHUP 129). Combining it
     with --query/--print/--json/--diff is a usage error. A symlink at
     <file> is refused by name, never followed.
   keifu-tui <data.json> --query <verb> [args] [--json]
@@ -498,10 +501,23 @@ export function checkSelectOutPath(path: string): void {
   if (st?.isSymbolicLink())
     throw new Error(`--select-out refuses a symlink: ${path} (point it at a plain file)`);
   if (st && !st.isFile())
-    throw new Error(`--select-out target is not a plain file: ${path}`);
+    throw new Error(`--select-out target is not a plain file: ${path} (devices such as /dev/null are refused; the contract needs a real file)`);
   const dir = dirname(path) || ".";
   try { accessSync(dir, fsConstants.W_OK); }
   catch { throw new Error(`--select-out directory is not writable: ${dir}`); }
+}
+
+/** Remove any pre-existing selection file at startup. Contract:
+ *  no file = no selection yet. Without this, SIGKILL or a crash
+ *  (where no cancel payload can be written) would leave a stale
+ *  selection a reader could mistake for this run's. */
+export function clearSelectOut(path: string): void {
+  checkSelectOutPath(path);
+  try { unlinkSync(path); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new Error(`cannot clear --select-out ${path}: ${(e as Error).message}`);
+  }
 }
 
 /** Write the selection payload as one JSON line: tmp file in the same
@@ -516,7 +532,11 @@ export function writeSelectionOut(path: string, data: KeifuData, selectedId: str
   try {
     fd = openSync(tmp, "wx", 0o600);
     writeSync(fd, line);
+    fsyncSync(fd);
     closeSync(fd); fd = undefined;
+    // Re-check right before rename: a symlink swapped in since the
+    // first check must still be refused, never followed (TOCTOU).
+    checkSelectOutPath(path);
     renameSync(tmp, path);
   } catch (e) {
     if (fd !== undefined) try { closeSync(fd); } catch { /* already closed */ }
@@ -1048,16 +1068,25 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   // Write the selection (or an explicit null on cancel) before exit.
   // A failed write is named on stderr and exits 1: the host must not
   // read a stale file believing this run wrote it.
-  const finish = (confirmed: boolean): never => {
+  // Exit codes: quit 0; cancel follows the shell convention
+  // 128+signal (Ctrl-C/SIGINT 130, SIGTERM 143, SIGHUP 129), so a
+  // host can tell "chose" from "cancelled" without reading the file.
+  // The write is synchronous (writeSync+fsync+rename); the guard
+  // stops a second signal re-entering mid-write.
+  let finishing = false;
+  const finish = (confirmed: boolean, code = confirmed ? 0 : 130): never => {
+    if (finishing) process.exit(code);
+    finishing = true;
     restore();
     if (selectOut) {
       try { writeSelectionOut(selectOut, data, confirmed ? state.selectedId : undefined); }
       catch (e) { console.error(`keifu-tui: ${(e as Error).message}`); process.exit(1); }
     }
-    process.exit(0);
+    process.exit(code);
   };
+  const signalCode = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
   for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"] as const)
-    process.on(sig, () => finish(false));
+    process.on(sig, () => finish(false, signalCode[sig]));
   const quit = () => finish(true);
 
   // Splash (experiment 4), replayable from the menu.
@@ -1205,6 +1234,10 @@ function main(argv: string[]): number {
       console.error(`keifu-tui: ${(e as Error).message}`);
       return 1;
     }
+  }
+  if (args.selectOut) {
+    try { clearSelectOut(args.selectOut); }
+    catch (e) { console.error(`keifu-tui: ${(e as Error).message}`); return 2; }
   }
   const dumb = process.env.TERM === "dumb";
   if (!args.print && !args.json && !dumb && process.stdout.isTTY) {

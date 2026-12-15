@@ -1359,8 +1359,8 @@ test("conformance: shared fixture cases accept/reject as core rules", async () =
 
 
 // ---------- 0.13.0: --select-out round-trip port ----------
-import { selectionPayload, writeSelectionOut, checkSelectOutPath } from "../dist/keifu-tui.js";
-import { mkdtempSync, statSync, symlinkSync, readdirSync, rmSync } from "node:fs";
+import { selectionPayload, writeSelectionOut, checkSelectOutPath, clearSelectOut } from "../dist/keifu-tui.js";
+import { mkdtempSync, statSync, symlinkSync, readdirSync, rmSync, existsSync } from "node:fs";
 
 test("0.13.0: --select-out parsing and combination refusal", () => {
   assert.equal(parseArgs(["x.json", "--select-out", "sel.json"]).selectOut, "sel.json");
@@ -1446,4 +1446,17 @@ test("0.13.0: CLI refuses --select-out without a TTY, exit 2, writes nothing", (
     assert.match(String(err.stderr), /--select-out needs an interactive terminal/);
     assert.deepEqual(readdirSync(dir), []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("0.13.0: clearSelectOut removes stale selection; absent is fine; symlink refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keifu-sel-"));
+  const f = join(dir, "sel.json");
+  writeSelectionOut(f, data, "clip");
+  clearSelectOut(f);
+  assert.equal(existsSync(f), false);
+  clearSelectOut(f); // absent: no throw
+  const link = join(dir, "link.json");
+  symlinkSync(f, link);
+  assert.throws(() => clearSelectOut(link), /refuses a symlink/);
+  assert.throws(() => checkSelectOutPath("/dev/null"), /not a plain file/);
 });

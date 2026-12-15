@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: npm install -g npm@latest && npm --version
       - run: npm ci
       - run: npm test
       # dist/ is committed; refuse to publish a stale build

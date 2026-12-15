@@ -57,6 +57,7 @@ keifu-tui data.json --query ancestors clip          # ask the lineage a question
 keifu-tui data.json --query path proj clip --json   # same, machine-readable
 keifu-tui --diff a.json b.json            # what changed between two files
 cat data.json | keifu-tui - --print       # - reads stdin
+keifu-tui data.json --select-out sel.json # hand the chosen node back as a file
 ```
 
 `--query` is the agent tool surface: read-only questions over the grammar,
@@ -77,6 +78,19 @@ yellow as the only accent; `NO_COLOR` wins over it. Exit codes: 0 ok,
 1 data or query error, 2 usage error (`--diff` exits 0 when the
 comparison ran, differences or not; `--exit-code` makes it exit 1
 when there are differences). Shell completions: `--completions bash|zsh|fish`.
+
+`--select-out <file>` is the round-trip port for hosts that embed the
+TUI (a herdr pane, an agent): interactive only, and on quit (`q` or
+menu Quit) the selected node is written to `<file>` as one line of
+JSON, mode 600, atomically —
+`{"schema":1,"selected":"<id>","node":{"id":...,"label":...,"group":...,"day":...}}`
+(optional node fields appear only when present). Ctrl-C cancels and
+writes `{"schema":1,"selected":null}` instead, so a stale selection
+from an earlier run is never mistaken for a fresh one. Combining it
+with `--query`/`--print`/`--json`/`--diff`, or running without a TTY,
+is a usage error (exit 2); a symlink at `<file>` is refused by name,
+never followed.
+
 In the TUI, `/` searches and `n` jumps to the next match; `Enter` re-roots
 the tree at the selection (Backspace returns), `u` shows the where-used
 tree upward, `z` folds or unfolds a subtree, and `[` / `]` switch the right pane between detail, needs and used-by.

@@ -57,6 +57,7 @@ keifu-tui data.json --query ancestors clip          # 系譜へ一発質問
 keifu-tui data.json --query path proj clip --json   # 同じ質問、機械可読で
 keifu-tui --diff a.json b.json            # 2つのファイルの差分
 cat data.json | keifu-tui - --print       # - は標準入力
+keifu-tui data.json --select-out sel.json # 選んだノードをファイルで返す
 ```
 
 `--query` はエージェント向けの道具面です。文法への読み取り専用の質問で、
@@ -74,6 +75,8 @@ cat data.json | keifu-tui - --print       # - は標準入力
 終了コードは 0 正常／1 データ・質問のエラー／2 使い方のエラー
 （`--diff` は比較が実行できれば差分の有無によらず 0、`--exit-code` で差分ありの時 1）。
 シェル補完は `--completions bash|zsh|fish`。TUI 内では `/` で検索、`n` で次の一致へ。`Enter` で選択ノードを根に切り替え（Backspace で戻る）、`u` で上向きの逆引きツリー、`z` で折りたたみ／展開、`[` / `]` で右ペインを詳細／needs／used-by に切り替えられます。
+
+`--select-out <file>` は、TUI を組み込む側（herdr のペインやエージェント）への往復の口です。対話モード専用で、終了時（`q` またはメニューの Quit）に選択ノードを JSON 1行・権限600・原子的に `<file>` へ書きます。形は `{"schema":1,"selected":"<id>","node":{"id":...,"label":...,"group":...,"day":...}}` で、任意フィールドは有る時だけ入ります。Ctrl-C はキャンセルとして `{"schema":1,"selected":null}` を書き、前回の古い選択を新しい物と誤読させません。`--query`／`--print`／`--json`／`--diff` との組み合わせや、TTY 無しでの実行は使用法エラー（終了コード2）です。`<file>` がシンボリックリンクの場合は名前付きで拒否し、辿りません。
 
 データファイルは keifu の文法そのものです。`@taisukey/keifu` がブラウザで描く JSON と同じ物が使えます。
 

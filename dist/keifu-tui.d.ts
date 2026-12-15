@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { type KeifuData, type KeifuNode, type View, type DiffStatus, type EdgeMark, type FrameLine, type TreeOptions, type QueryVerb } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export declare const VERSION = "0.12.0";
+export declare const VERSION = "0.13.0";
 export type DetailTab = "detail" | "needs" | "used-by";
 export declare const DETAIL_TABS: DetailTab[];
 export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab, marks?: ReadonlyMap<string, DiffStatus>): string[];
@@ -67,6 +67,7 @@ interface Args {
     theme?: string;
     completions?: string;
     format?: "csv";
+    selectOut?: string;
     query?: {
         verb: QueryVerb;
         args: string[];
@@ -75,6 +76,28 @@ interface Args {
     diff?: [string, string];
 }
 export declare function parseArgs(argv: string[]): Args;
+export interface SelectionOut {
+    schema: number;
+    selected: string | null;
+    node?: {
+        id: string;
+        label: string;
+        kind?: string;
+        group?: string;
+        day?: number;
+    };
+}
+/** Payload for a confirmed selection (node found) or a cancel / no
+ *  selection (selected: null, no node). Pure. */
+export declare function selectionPayload(data: KeifuData, selectedId: string | undefined): SelectionOut;
+/** Pre-flight for --select-out, run before the TUI opens so a bad path
+ *  fails by name up front, not after a whole browsing session.
+ *  Throws a named Error; writes nothing. */
+export declare function checkSelectOutPath(path: string): void;
+/** Write the selection payload as one JSON line: tmp file in the same
+ *  directory (O_EXCL, mode 600, unpredictable name), then rename over
+ *  the target. A symlink at the target is refused, never followed. */
+export declare function writeSelectionOut(path: string, data: KeifuData, selectedId: string | undefined): void;
 export interface MenuItem {
     id: string;
     label: string;
@@ -94,7 +117,7 @@ export declare function spliceCols(line: string, start: number, patch: string): 
 export declare function overlayLines(screen: string[], overlay: string[], top: number, left: number): string[];
 export type UiMode = "main" | "menu" | "prompt" | "search" | "help";
 /** What the shell must do after a step; everything else is state. */
-export type UiEffect = "none" | "quit" | "import" | "splash";
+export type UiEffect = "none" | "quit" | "cancel" | "import" | "splash";
 export interface UiState {
     view: View;
     /** Selection is a row, not just an id (shared parts repeat). */

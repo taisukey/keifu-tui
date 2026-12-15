@@ -119,6 +119,14 @@ test("overlay splices the menu over a screen line without eating the rest", () =
   assert.equal(out[0], "header");
 });
 
+test("overlay trims a long trailing-space run in linear time (CodeQL redos)", () => {
+  const screen = ["x" + " ".repeat(100000)];
+  const t0 = Date.now();
+  const out = overlayLines(screen, ["┌──┐"], 0, 1);
+  assert.ok(Date.now() - t0 < 1000, "trailing trim must not be polynomial");
+  assert.ok(!out[0].endsWith(" "));
+});
+
 test("--no-splash is parsed", () => {
   assert.equal(parseArgs(["x.json", "--no-splash"]).splash, false);
   assert.equal(parseArgs(["x.json"]).splash, true);
@@ -565,7 +573,7 @@ test("0.9: property — 20k random keys/mouse, selection invariant holds", () =>
       }
       steps++;
       invariant(s, d); // no exception, row/id agree, selRow in bounds
-      assert.ok(["none", "quit", "import", "splash"].includes(s.effect));
+      assert.ok(["none", "quit", "cancel", "import", "splash"].includes(s.effect));
       if (s.effect === "import") assert.equal(typeof s.importPath, "string");
     }
   }
@@ -733,12 +741,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.12\.0/);
+    assert.match(out, /wrapper ran 0\.13\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.12.0");
+  assert.equal(out.trim(), "keifu-tui 0.13.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -1347,4 +1355,95 @@ test("conformance: shared fixture cases accept/reject as core rules", async () =
   assert.equal(sampleCase.edges.length, doc.unchanged.edgeCount);
   const { qtyOf } = await import("../dist/keifu-core.js");
   assert.equal(qtyOf(sampleCase, doc.unchanged.root, doc.unchanged.part), doc.unchanged.totalQty);
+});
+
+
+// ---------- 0.13.0: --select-out round-trip port ----------
+import { selectionPayload, writeSelectionOut, checkSelectOutPath } from "../dist/keifu-tui.js";
+import { mkdtempSync, statSync, symlinkSync, readdirSync, rmSync } from "node:fs";
+
+test("0.13.0: --select-out parsing and combination refusal", () => {
+  assert.equal(parseArgs(["x.json", "--select-out", "sel.json"]).selectOut, "sel.json");
+  assert.equal(parseArgs(["x.json", "--select-out=sel.json"]).selectOut, "sel.json");
+  assert.throws(() => parseArgs(["x.json", "--select-out"]), /--select-out needs a file/);
+  assert.throws(() => parseArgs(["x.json", "--select-out", "--print"]), /--select-out needs a file/);
+  assert.throws(() => parseArgs(["x.json", "--select-out", "a", "--select-out", "b"]), /given twice/);
+  for (const combo of [["--print"], ["--json"], ["--query", "stats"], ["--version"], ["--help"]])
+    assert.throws(() => parseArgs(["x.json", "--select-out", "sel.json", ...combo]),
+      /only goes with the interactive TUI/, combo.join(" "));
+  assert.throws(() => parseArgs(["--diff", "a.json", "b.json", "--select-out", "sel.json"]),
+    /only goes with the interactive TUI/);
+  for (const sh of ["bash", "zsh", "fish"]) assert.match(completions(sh), /select-out/);
+});
+
+test("0.13.0: selection payload confirms, cancel is explicit null", () => {
+  const node = data.nodes.find((n) => n.id === "pst");
+  const payload = selectionPayload(data, "pst");
+  assert.equal(payload.schema, SCHEMA_VERSION);
+  assert.equal(payload.selected, "pst");
+  assert.equal(payload.node.id, "pst");
+  assert.equal(payload.node.label, node.label);
+  if (node.group !== undefined) assert.equal(payload.node.group, node.group);
+  if (node.day !== undefined) assert.equal(payload.node.day, node.day);
+  assert.deepEqual(selectionPayload(data, undefined), { schema: SCHEMA_VERSION, selected: null });
+  assert.deepEqual(selectionPayload(data, "no-such-id"), { schema: SCHEMA_VERSION, selected: null });
+});
+
+test("0.13.0: writeSelectionOut is atomic, mode 600, one JSON line", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keifu-sel-"));
+  try {
+    const f = join(dir, "sel.json");
+    writeFileSync(f, "stale\n");
+    writeSelectionOut(f, data, "clip");
+    const raw = readFileSync(f, "utf8");
+    assert.equal(raw.trim().split("\n").length, 1);
+    assert.equal(JSON.parse(raw).selected, "clip");
+    assert.equal(statSync(f).mode & 0o777, 0o600);
+    // no tmp residue
+    assert.deepEqual(readdirSync(dir), ["sel.json"]);
+    // cancel overwrites the stale selection with explicit null
+    writeSelectionOut(f, data, undefined);
+    assert.equal(JSON.parse(readFileSync(f, "utf8")).selected, null);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("0.13.0: --select-out refuses symlink and non-file targets by name", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keifu-sel-"));
+  try {
+    const target = join(dir, "real.json");
+    writeFileSync(target, "keep me\n");
+    const link = join(dir, "link.json");
+    symlinkSync(target, link);
+    assert.throws(() => checkSelectOutPath(link), /refuses a symlink/);
+    assert.throws(() => writeSelectionOut(link, data, "pst"), /refuses a symlink/);
+    assert.equal(readFileSync(target, "utf8"), "keep me\n"); // never followed
+    assert.throws(() => checkSelectOutPath(dir), /not a plain file/);
+    assert.throws(() => checkSelectOutPath(join(dir, "nope", "sel.json")), /not writable/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("0.13.0: reducer separates quit (confirm) from Ctrl-C (cancel)", () => {
+  const s0 = initialUiState(data, "tree");
+  assert.equal(step(s0, "q", { data }).effect, "quit");
+  assert.equal(step(s0, "\x03", { data }).effect, "cancel");
+  // menu Quit still confirms
+  let m = step(s0, "m", { data });
+  m = step(m, "q", { data });
+  assert.equal(m.effect, "quit");
+});
+
+test("0.13.0: CLI refuses --select-out without a TTY, exit 2, writes nothing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keifu-sel-"));
+  try {
+    const f = join(dir, "sel.json");
+    let err;
+    try {
+      execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), sample, "--select-out", f],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) { err = e; }
+    assert.ok(err, "must refuse without a TTY");
+    assert.equal(err.status, 2);
+    assert.match(String(err.stderr), /--select-out needs an interactive terminal/);
+    assert.deepEqual(readdirSync(dir), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -14,12 +14,14 @@
  * Zero runtime dependencies. Interactive when stdout is a TTY,
  * plain print otherwise (pipe- and agent-friendly).
  */
-import { openSync, realpathSync } from "node:fs";
+import { openSync, realpathSync, lstatSync, writeSync, closeSync, renameSync, unlinkSync, accessSync, constants as fsConstants } from "node:fs";
+import { dirname, basename, join as joinPath } from "node:path";
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
@@ -136,6 +138,18 @@ export function navTarget(lines, selectedId) {
     const selRow = Math.max(0, i);
     return { selRow, selectedId: lines[selRow]?.nodeId };
 }
+/** Linear trailing-whitespace trim. The regex form (/\\s+$/, /…? *$/)
+ *  is polynomial on long space runs (CodeQL js/polynomial-redos). */
+function rstripWs(s) {
+    let end = s.length;
+    while (end > 0) {
+        const c = s.charCodeAt(end - 1);
+        if (c !== 32 && (c < 9 || c > 13) && c !== 160 && c !== 12288)
+            break;
+        end--;
+    }
+    return end === s.length ? s : s.slice(0, end);
+}
 function wrap(s, w) {
     // Leading indent is structure (detail lists); keep it on every line.
     const indent = /^ */.exec(s)[0];
@@ -151,7 +165,9 @@ function wrap(s, w) {
         else
             cur = cur ? cur + " " + word : word;
         while (visLen(cur) > w) {
-            const head = fit(cur, w).replace(/…? *$/, "");
+            let head = rstripWs(fit(cur, w));
+            if (head.endsWith("…"))
+                head = head.slice(0, -1);
             out.push(head);
             cur = [...cur].slice([...head].length).join("");
         }
@@ -250,7 +266,7 @@ export function splashFrame(step, width = 96, height = 26) {
 }
 /** Shell completion script (bash / zsh / fish), printed by --completions. */
 export function completions(shell) {
-    const flags = "--print --json --no-splash --view --query --of --format --diff --exit-code --theme --completions --help --version";
+    const flags = "--print --json --no-splash --view --query --of --format --diff --exit-code --theme --select-out --completions --help --version";
     const verbs = QUERY_VERBS.join(" ");
     if (shell === "bash")
         return [
@@ -259,7 +275,8 @@ export function completions(shell) {
             `  case $prev in --view) COMPREPLY=($(compgen -W "tree list timeline graph" -- $cur));;`,
             `    --query) COMPREPLY=($(compgen -W "${verbs}" -- $cur));;`,
             `    --completions) COMPREPLY=($(compgen -W "bash zsh fish" -- $cur));;`,
-            `    --theme) COMPREPLY=($(compgen -W "hc" -- $cur));;`,
+            `--theme) COMPREPLY=($(compgen -W "hc" -- $cur));;`,
+            `    --select-out) COMPREPLY=($(compgen -f -- $cur));;`,
             `    --format) COMPREPLY=($(compgen -W "csv" -- $cur));;`,
             `    *) COMPREPLY=($(compgen -W "${flags}" -- $cur) $(compgen -f -X '!*.@(json|csv)' -- $cur));; esac`,
             "}",
@@ -274,6 +291,7 @@ export function completions(shell) {
             "  '--query[query verb]:verb:(" + verbs + ")' \\",
             "  '--diff[compare two files]:a:_files -g *.(json|csv)' '--exit-code[diff exits 1 on differences]' \\",
             "  '--theme[theme]:theme:(hc)' '--of[part for qty]:part:' '--format[output format]:format:(csv)' \\",
+            "  '--select-out[write selected node JSON on quit]:file:_files' \\",
             "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' '--version[version]' \\",
             "  '*:data file:_files -g *.(json|csv)'",
         ].join("\n");
@@ -286,6 +304,7 @@ export function completions(shell) {
         "complete -c keifu-tui -l diff -rF",
         "complete -c keifu-tui -l exit-code -d 'diff exits 1 on differences'",
         "complete -c keifu-tui -l theme -xa 'hc'",
+        "complete -c keifu-tui -l select-out -rF",
         "complete -c keifu-tui -l of -r",
         "complete -c keifu-tui -l format -xa 'csv'",
         "complete -c keifu-tui -l completions -xa 'bash zsh fish'",
@@ -350,6 +369,14 @@ export function parseArgs(argv) {
         }
         else if (a === "--exit-code")
             args.exitCode = true;
+        else if (a === "--select-out" || a.startsWith("--select-out=")) {
+            if (args.selectOut)
+                throw new Error("--select-out given twice");
+            const v = a === "--select-out" ? argv[++i] : a.slice(13);
+            if (!v || v.startsWith("--"))
+                throw new Error("--select-out needs a file: --select-out <file>");
+            args.selectOut = v;
+        }
         else if (a === "--format" || a.startsWith("--format=")) {
             if (args.format)
                 throw new Error("--format given twice");
@@ -393,12 +420,22 @@ export function parseArgs(argv) {
         throw new Error("--format csv and --json cannot be combined; pick one output shape");
     if (args.format && !(args.query?.verb === "qty"))
         throw new Error("--format csv only goes with --query qty <id> [--of <part>]");
+    if (args.selectOut && (args.query || args.print || args.json || args.diff || args.version || args.help || args.completions))
+        throw new Error("--select-out only goes with the interactive TUI (not --query/--print/--json/--diff/--version/--help/--completions)");
     return args;
 }
 const HELP = `keifu-tui — the terminal layer for keifu
 
 Usage:
   keifu-tui <data.json> [--view tree|list|timeline|graph] [--print] [--no-splash]
+  keifu-tui <data.json> --select-out <file>
+    Interactive only. On quit (q / menu Quit) the selected node is
+    written to <file> as one line of JSON, mode 600, atomically:
+    {"schema":1,"selected":"<id>","node":{"id":...,"label":...}}.
+    Ctrl-C (cancel) writes {"schema":1,"selected":null} instead, so a
+    stale selection is never mistaken for a fresh one. Combining it
+    with --query/--print/--json/--diff is a usage error. A symlink at
+    <file> is refused by name, never followed.
   keifu-tui <data.json> --query <verb> [args] [--json]
     verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
            search <term> | roots | leaves | stats
@@ -448,6 +485,75 @@ Data: the keifu grammar — { grammar?, nodes, edges, events?, dates? } JSON,
   qty must not be negative (zero is allowed); duplicate edges are
   kept as written and each one counts in quantity roll-ups.
 Same file as @taisukey/keifu. Zero runtime dependencies.`;
+/** Payload for a confirmed selection (node found) or a cancel / no
+ *  selection (selected: null, no node). Pure. */
+export function selectionPayload(data, selectedId) {
+    const node = selectedId ? data.nodes.find((n) => n.id === selectedId) : undefined;
+    if (!node)
+        return { schema: SCHEMA_VERSION, selected: null };
+    return {
+        schema: SCHEMA_VERSION,
+        selected: node.id,
+        node: {
+            id: node.id, label: node.label,
+            ...(node.kind !== undefined ? { kind: node.kind } : {}),
+            ...(node.group !== undefined ? { group: node.group } : {}),
+            ...(node.day !== undefined ? { day: node.day } : {}),
+        },
+    };
+}
+/** Pre-flight for --select-out, run before the TUI opens so a bad path
+ *  fails by name up front, not after a whole browsing session.
+ *  Throws a named Error; writes nothing. */
+export function checkSelectOutPath(path) {
+    let st;
+    try {
+        st = lstatSync(path);
+    }
+    catch {
+        st = undefined;
+    }
+    if (st?.isSymbolicLink())
+        throw new Error(`--select-out refuses a symlink: ${path} (point it at a plain file)`);
+    if (st && !st.isFile())
+        throw new Error(`--select-out target is not a plain file: ${path}`);
+    const dir = dirname(path) || ".";
+    try {
+        accessSync(dir, fsConstants.W_OK);
+    }
+    catch {
+        throw new Error(`--select-out directory is not writable: ${dir}`);
+    }
+}
+/** Write the selection payload as one JSON line: tmp file in the same
+ *  directory (O_EXCL, mode 600, unpredictable name), then rename over
+ *  the target. A symlink at the target is refused, never followed. */
+export function writeSelectionOut(path, data, selectedId) {
+    checkSelectOutPath(path);
+    const line = JSON.stringify(selectionPayload(data, selectedId)) + "\n";
+    const dir = dirname(path) || ".";
+    const tmp = joinPath(dir, `.${basename(path)}.keifu-${randomBytes(6).toString("hex")}.tmp`);
+    let fd;
+    try {
+        fd = openSync(tmp, "wx", 0o600);
+        writeSync(fd, line);
+        closeSync(fd);
+        fd = undefined;
+        renameSync(tmp, path);
+    }
+    catch (e) {
+        if (fd !== undefined)
+            try {
+                closeSync(fd);
+            }
+            catch { /* already closed */ }
+        try {
+            unlinkSync(tmp);
+        }
+        catch { /* tmp may not exist */ }
+        throw new Error(`cannot write --select-out ${path}: ${e.message}`);
+    }
+}
 export const MENU_ITEMS = [
     { id: "import", label: "Import file…", shortcut: "i" },
     { id: "sep", label: "", separator: true },
@@ -545,7 +651,7 @@ export function overlayLines(screen, overlay, top, left) {
         const t = top + i;
         if (t < 0 || t >= out.length)
             return;
-        out[t] = spliceCols(out[t], left, line).replace(/\s+$/, "");
+        out[t] = rstripWs(spliceCols(out[t], left, line));
     });
     return out;
 }
@@ -734,8 +840,12 @@ export function step(s0, key, ctx) {
         return unhandled;
     }
     // main mode
-    if (key === "q" || key === "\x03")
+    if (key === "q")
         return { ...s, effect: "quit" };
+    // Ctrl-C cancels: distinct from quit so --select-out can write an
+    // explicit null instead of confirming a selection nobody chose.
+    if (key === "\x03")
+        return { ...s, effect: "cancel" };
     if (key === "m")
         return openMenu(s);
     if (key === "i")
@@ -874,7 +984,7 @@ export function stepMouse(s0, btn, x, y, ctx) {
     return ensureVisible({ ...s, selRow: row, selectedId: lines[row].nodeId,
         lastClick: { row, at: now } }, ctx);
 }
-function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "", diffEdgeMarks) {
+function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "", diffEdgeMarks, selectOut) {
     let data = initialData;
     let state = { ...initialUiState(data, initial, diffMarks, diffEdgeMarks), status: diffStatus };
     // View model cache: rebuilt only when data identity or view shape changes.
@@ -964,9 +1074,25 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
         out.write("\x1b[?1006l\x1b[?1000l\x1b[?1049l\x1b[?25h");
     };
     process.on("exit", restore);
+    // Write the selection (or an explicit null on cancel) before exit.
+    // A failed write is named on stderr and exits 1: the host must not
+    // read a stale file believing this run wrote it.
+    const finish = (confirmed) => {
+        restore();
+        if (selectOut) {
+            try {
+                writeSelectionOut(selectOut, data, confirmed ? state.selectedId : undefined);
+            }
+            catch (e) {
+                console.error(`keifu-tui: ${e.message}`);
+                process.exit(1);
+            }
+        }
+        process.exit(0);
+    };
     for (const sig of ["SIGTERM", "SIGHUP", "SIGINT"])
-        process.on(sig, () => { restore(); process.exit(0); });
-    const quit = () => { restore(); process.exit(0); };
+        process.on(sig, () => finish(false));
+    const quit = () => finish(true);
     // Splash (experiment 4), replayable from the menu.
     let splashing = false;
     let splashTimer;
@@ -1002,6 +1128,8 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     const runEffect = () => {
         if (state.effect === "quit")
             return quit();
+        if (state.effect === "cancel")
+            return finish(false);
         if (state.effect === "splash") {
             startSplash();
             return;
@@ -1139,6 +1267,21 @@ function main(argv) {
         console.log(HELP);
         return 2;
     }
+    if (args.selectOut) {
+        // Interactive only: without a TTY there is no selection to hand
+        // back, and silently writing nothing would leave a stale file.
+        if (!process.stdout.isTTY || process.env.TERM === "dumb") {
+            console.error("keifu-tui: --select-out needs an interactive terminal (stdout is not a TTY)");
+            return 2;
+        }
+        try {
+            checkSelectOutPath(args.selectOut);
+        }
+        catch (e) {
+            console.error(`keifu-tui: ${e.message}`);
+            return 2;
+        }
+    }
     const data = loadChecked(args.file, args.json);
     if (!data)
         return 1;
@@ -1154,7 +1297,7 @@ function main(argv) {
     }
     const dumb = process.env.TERM === "dumb";
     if (!args.print && !args.json && !dumb && process.stdout.isTTY) {
-        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, themeName === "hc");
+        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, themeName === "hc", undefined, "", undefined, args.selectOut);
         return 0;
     }
     if (args.json) {

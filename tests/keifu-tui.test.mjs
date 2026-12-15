@@ -446,6 +446,8 @@ const invariant = (s, d = data) => {
   assert.ok(s.selRow >= 0 && s.selRow < Math.max(1, lines.length), `selRow ${s.selRow} out of ${lines.length}`);
   if (lines.some((l) => l.nodeId))
     assert.equal(lines[s.selRow]?.nodeId, s.selectedId, `row/id desync: row=${s.selRow} id=${s.selectedId} view=${s.view} mode=${s.mode}`);
+  assert.ok(Number.isInteger(s.scrollTop) && s.scrollTop >= 0 && s.scrollTop <= Math.max(0, lines.length - 1),
+    `scrollTop ${s.scrollTop} out of ${lines.length}`);
   for (const nav of s.navStack) assert.equal(typeof nav.reverse, "boolean");
   // Navigation shape: at the top (no root, downward) iff the stack is empty.
   assert.equal(!s.rootId && !s.reverse, s.navStack.length === 0,
@@ -515,9 +517,10 @@ test("0.9: reducer menu, search, help, effects as data", () => {
   s = press(initialUiState(data, "tree"), ["?", "j"]);
   assert.equal(s.mode, "main"); // any key closes help, j is swallowed
   assert.equal(s.selectedId, "proj");
-  // mouse: wheel down, mark click opens menu, click outside closes
+  // mouse: wheel scrolls rows (selection stays), mark click opens menu,
+  // click outside closes
   s = stepMouse(initialUiState(data, "tree"), 65, 10, 5, { data });
-  assert.equal(s.selectedId, "eng");
+  assert.equal(s.selectedId, "proj"); // 0.12: wheel no longer moves selection
   s = stepMouse(s, 0, 3, 1, { data });
   assert.equal(s.mode, "menu");
   s = stepMouse(s, 0, 60, 20, { data });
@@ -537,7 +540,7 @@ test("0.9: property — 20k random keys/mouse, selection invariant holds", () =>
     "j", "j", "j", "k", "k", "g", "G", "\t", "1", "2", "3", "4", "/", "n",
     "\r", "\x7f", "u", "z", " ", "?", "m", "q", "h", "s", "i", "\x1b",
     "\x1b[B", "\x1b[A", "\x1bOB", "\x1bOA", "\x1b[6~", "\x1b[5~",
-    "c", "l", "p", "x", "~", ".", "[", "]", "\x03",
+    "c", "C", "l", "p", "x", "~", ".", "[", "]", "\x03",
   ];
   const mulberry32 = (seed) => () => {
     seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
@@ -550,12 +553,15 @@ test("0.9: property — 20k random keys/mouse, selection invariant holds", () =>
     const rnd = mulberry32(seed);
     let s = initialUiState(d, "tree");
     invariant(s, d);
+    let now = 0;
     for (let i = 0; i < 4000; i++) {
-      if (rnd() < 0.1) {
-        const btn = [0, 64, 65][Math.floor(rnd() * 3)];
-        s = stepMouse(s, btn, 1 + Math.floor(rnd() * 45), 1 + Math.floor(rnd() * 22), { data: d });
+      now += Math.floor(rnd() * 500); // sometimes inside double-click range
+      const ctx = { data: d, viewport: { width: 80, height: 18 }, now };
+      if (rnd() < 0.2) {
+        const btn = [0, 0, 64, 65][Math.floor(rnd() * 4)];
+        s = stepMouse(s, btn, 1 + Math.floor(rnd() * 45), 1 + Math.floor(rnd() * 18), ctx);
       } else {
-        s = step(s, keys[Math.floor(rnd() * keys.length)], { data: d });
+        s = step(s, keys[Math.floor(rnd() * keys.length)], ctx);
       }
       steps++;
       invariant(s, d); // no exception, row/id agree, selRow in bounds
@@ -727,12 +733,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.11\.2/);
+    assert.match(out, /wrapper ran 0\.12\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.11.2");
+  assert.equal(out.trim(), "keifu-tui 0.12.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -1203,4 +1209,116 @@ test("adjudication 5b: Hebrew points and Devanagari Mn marks are zero-width", ()
   assert.equal(charWidth(0x094d), 0);
   assert.equal(charWidth(0x093e), 1); // aa-sign is Mc
   assert.equal(charWidth(0x05be), 1); // maqaf punctuation stays 1
+});
+
+// ---- 0.12 candidates: scrollTop/click, diff c/C, qty CSV ----
+import { frameGeometry } from "../dist/keifu-tui.js";
+
+const bigData = (() => {
+  const nodes = [{ id: "r", label: "Root" }], edges = [];
+  for (let i = 0; i < 40; i++) { nodes.push({ id: "p" + i, label: "Part " + i }); edges.push({ from: "r", to: "p" + i, qty: 1 }); }
+  return { nodes, edges };
+})();
+const vp = { width: 80, height: 13 }; // bodyH = 8
+
+test("0.12: wheel moves scrollTop only; selection moves pull it minimally", () => {
+  let s = initialUiState(bigData, "tree");
+  s = stepMouse(s, 65, 10, 5, { data: bigData, viewport: vp });
+  assert.equal(s.scrollTop, 3);
+  assert.equal(s.selectedId, "r"); // selection untouched, now off-screen
+  s = stepMouse(s, 65, 10, 5, { data: bigData, viewport: vp });
+  assert.equal(s.scrollTop, 6);
+  for (let i = 0; i < 30; i++) s = stepMouse(s, 65, 10, 5, { data: bigData, viewport: vp });
+  assert.equal(s.scrollTop, 41 - 8); // clamped at lines - bodyH
+  s = step(s, "j", { data: bigData, viewport: vp }); // selection move re-shows it
+  assert.equal(s.selectedId, "p0");
+  assert.ok(s.selRow >= s.scrollTop && s.selRow < s.scrollTop + 8);
+  s = step(s, "G", { data: bigData, viewport: vp });
+  assert.equal(s.scrollTop, 41 - 8);
+  s = step(s, "g", { data: bigData, viewport: vp });
+  assert.equal(s.scrollTop, 0);
+  // frame honours scrollTop over the selection-derived window
+  const f = buildFrame(bigData, "tree", "r", 80, 13, 0, {}, undefined, "detail", 10);
+  assert.match(f.rows[0].left, /Part 9/);
+  assert.equal(frameGeometry(80, 13).bodyH, 8);
+});
+
+test("0.12: click selects the row; double-click re-roots; borders/right pane inert", () => {
+  let s = initialUiState(data, "tree");
+  // body starts y=3: y=4 is the second line (eng)
+  s = stepMouse(s, 0, 10, 4, { data, viewport: vp, now: 1000 });
+  assert.equal(s.selectedId, "eng");
+  assert.equal(s.rootId, undefined);
+  // second click same row inside 400ms -> re-root like Enter
+  s = stepMouse(s, 0, 10, 4, { data, viewport: vp, now: 1300 });
+  assert.equal(s.rootId, "eng");
+  assert.equal(s.navStack.length, 1);
+  invariant(s);
+  // slow second click only re-selects
+  let t = initialUiState(data, "tree");
+  t = stepMouse(t, 0, 10, 4, { data, viewport: vp, now: 1000 });
+  t = stepMouse(t, 0, 10, 4, { data, viewport: vp, now: 2000 });
+  assert.equal(t.rootId, undefined);
+  assert.equal(t.selectedId, "eng");
+  // right pane click and header click (away from mark) do nothing
+  const { leftW } = frameGeometry(vp.width, vp.height);
+  t = stepMouse(t, 0, leftW + 5, 4, { data, viewport: vp, now: 2100 });
+  assert.equal(t.selectedId, "eng");
+  t = stepMouse(t, 0, 40, 1, { data, viewport: vp, now: 2200 });
+  assert.equal(t.mode, "main");
+  // click after wheel scroll maps through scrollTop
+  let u = initialUiState(bigData, "tree");
+  u = stepMouse(u, 65, 10, 5, { data: bigData, viewport: vp }); // scrollTop 3
+  u = stepMouse(u, 0, 10, 3, { data: bigData, viewport: vp, now: 100 });
+  assert.equal(u.selectedId, "p2"); // line 3 = third child
+});
+
+test("0.12: diff c/C jumps between changed rows, wrapping; inert outside diff", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.nodes.find((n) => n.id === "pst").label = "Piston X";
+  b.nodes.push({ id: "new1", label: "New part" });
+  b.edges.push({ from: "eng", to: "new1", qty: 1 });
+  const { data: merged, marks, edgeMarks } = mergeDiff(data, b);
+  let s = initialUiState(merged, "tree", marks, edgeMarks);
+  s = step(s, "c", { data: merged, viewport: vp });
+  assert.equal(s.selectedId, "pst");
+  assert.match(s.status, /change 1\/2: pst/);
+  s = step(s, "c", { data: merged, viewport: vp });
+  assert.equal(s.selectedId, "new1");
+  s = step(s, "c", { data: merged, viewport: vp }); // wraps
+  assert.equal(s.selectedId, "pst");
+  s = step(s, "C", { data: merged, viewport: vp }); // wraps back
+  assert.equal(s.selectedId, "new1");
+  invariant(s, merged);
+  // outside diff mode c is unhandled and keeps the status line
+  let t = { ...initialUiState(data, "tree"), status: "keep me" };
+  t = step(t, "c", { data });
+  assert.equal(t.status, "keep me");
+  assert.equal(t.selectedId, "proj");
+});
+
+test("0.12: qty --format csv — all rows, quoting, --of, conflicts named", () => {
+  const out = runQuery(data, "qty", ["eng"], false, 100, { format: "csv" });
+  assert.equal(out.split("\n")[0], "id,label,qty");
+  assert.match(out, /^clip,Circlip,4$/m);
+  assert.equal(out.split("\n").length, 7); // header + 6 kinds, no cap
+  const one = runQuery(data, "qty", ["eng"], false, 100, { format: "csv", of: "clip" });
+  assert.equal(one, "id,label,qty\nclip,Circlip,4");
+  const tricky = { nodes: [{ id: "r", label: "R" }, { id: "x", label: 'Wid,get "big"' }],
+    edges: [{ from: "r", to: "x", qty: 2 }] };
+  assert.match(runQuery(tricky, "qty", ["r"], false, 100, { format: "csv" }),
+    /x,"Wid,get ""big""",2/);
+  // args: shape conflicts are usage errors by name
+  assert.equal(parseArgs(["f.json", "--query", "qty", "eng", "--format", "csv"]).format, "csv");
+  assert.equal(parseArgs(["f.json", "--query", "qty", "eng", "--format=csv"]).format, "csv");
+  assert.throws(() => parseArgs(["f.json", "--query", "qty", "eng", "--format", "csv", "--json"]),
+    /--format csv and --json cannot be combined/);
+  assert.throws(() => parseArgs(["f.json", "--query", "roots", "--format", "csv"]),
+    /only goes with --query qty/);
+  assert.throws(() => parseArgs(["f.json", "--format", "csv"]), /only goes with --query qty/);
+  assert.throws(() => parseArgs(["f.json", "--query", "qty", "eng", "--format", "tsv"]),
+    /unknown format: tsv/);
+  assert.throws(() => parseArgs(["f.json", "--query", "qty", "eng", "--format", "--json"]),
+    /--format needs a value/);
+  for (const sh of ["bash", "zsh", "fish"]) assert.match(completions(sh), /--format|format/);
 });

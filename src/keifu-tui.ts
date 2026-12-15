@@ -30,7 +30,7 @@ import {
 
 export * from "./keifu-core.js";
 
-export const VERSION = "0.11.2";
+export const VERSION = "0.12.0";
 
 const visLen = (s: string) => strWidth(s);
 
@@ -158,19 +158,29 @@ function wrap(s: string, w: number): string[] {
   return out;
 }
 
-export interface Frame { header: string; top: string; rows: { left: string; right: string; selected: boolean; status?: DiffStatus }[]; bottom: string; footer: string; leftW: number }
-
-export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30, selectedRow?: number, opts: TreeOptions = {}, pre?: { lines: FrameLine[]; order: string[] }, detailTab: DetailTab = "detail"): Frame {
+/** Pane geometry shared by buildFrame and mouse hit-testing: one source,
+ *  so a click can never land on a different row than the one drawn. */
+export function frameGeometry(width = 100, height = 30): { leftW: number; rightW: number; bodyH: number; narrow: boolean } {
   const w = Math.max(24, width);
   const narrow = w < 56;
   const leftW = narrow ? w - 2 : Math.floor((w - 3) * 0.58);
-  const rightW = narrow ? 0 : w - 3 - leftW;
-  const bodyH = Math.max(3, height - 5);
+  return { leftW, rightW: narrow ? 0 : w - 3 - leftW, bodyH: Math.max(3, height - 5), narrow };
+}
+
+export interface Frame { header: string; top: string; rows: { left: string; right: string; selected: boolean; status?: DiffStatus }[]; bottom: string; footer: string; leftW: number }
+
+export function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width = 100, height = 30, selectedRow?: number, opts: TreeOptions = {}, pre?: { lines: FrameLine[]; order: string[] }, detailTab: DetailTab = "detail", scrollTop?: number): Frame {
+  const w = Math.max(24, width);
+  const { leftW, rightW, bodyH, narrow } = frameGeometry(width, height);
   const lines = pre?.lines ?? viewLines(data, view, opts);
   const order = pre?.order ?? orderFromLines(lines);
   const selIdx = selectedRow !== undefined && lines[selectedRow]?.nodeId ? selectedRow : Math.max(0, lines.findIndex((l) => l.nodeId === selectedId));
+  // scrollTop is state (wheel/click, 0.12): when given it wins over the
+  // selection-derived window, clamped to the lines that exist. The
+  // selection may sit off-screen after a wheel scroll; that is the point.
   let start = 0;
-  if (selIdx >= bodyH) start = selIdx - bodyH + 1;
+  if (scrollTop !== undefined) start = Math.min(Math.max(0, scrollTop), Math.max(0, lines.length - bodyH));
+  else if (selIdx >= bodyH) start = selIdx - bodyH + 1;
   const visible = lines.slice(start, start + bodyH);
   const node = data.nodes.find((n) => n.id === selectedId) ?? data.nodes[0];
   const tabHead = DETAIL_TABS.map((t) => (t === detailTab ? `[${t}]` : ` ${t} `)).join(" ");
@@ -190,7 +200,9 @@ export function buildFrame(data: KeifuData, view: View, selectedId: string | und
   });
   const bottom = narrow ? "└" + "─".repeat(leftW) + "┘" : "└" + "─".repeat(leftW) + "┴" + "─".repeat(rightW) + "┘";
   const pos = selectedId ? `${order.indexOf(selectedId) + 1}/${order.length}` : "";
-  const footer = fit(` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · [ ] pane · q quit`, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
+  const keys = opts.marks ? ` ↑↓/jk · c/C change · Tab · / search · Enter root · u where-used · z fold · [ ] pane · q quit`
+    : ` ↑↓/jk · Tab · / search · Enter root · u where-used · z fold · [ ] pane · q quit`;
+  const footer = fit(keys, Math.max(0, w - visLen(pos) - 1)) + " " + pos;
   return { header, top: topBuilt, rows, bottom, footer, leftW };
 }
 
@@ -244,7 +256,7 @@ export function splashFrame(step: number, width = 96, height = 26): string[] {
 
 /** Shell completion script (bash / zsh / fish), printed by --completions. */
 export function completions(shell: string): string {
-  const flags = "--print --json --no-splash --view --query --of --diff --exit-code --theme --completions --help --version";
+  const flags = "--print --json --no-splash --view --query --of --format --diff --exit-code --theme --completions --help --version";
   const verbs = QUERY_VERBS.join(" ");
   if (shell === "bash") return [
     "_keifu_tui() {",
@@ -253,6 +265,7 @@ export function completions(shell: string): string {
     `    --query) COMPREPLY=($(compgen -W "${verbs}" -- $cur));;`,
     `    --completions) COMPREPLY=($(compgen -W "bash zsh fish" -- $cur));;`,
     `    --theme) COMPREPLY=($(compgen -W "hc" -- $cur));;`,
+    `    --format) COMPREPLY=($(compgen -W "csv" -- $cur));;`,
     `    *) COMPREPLY=($(compgen -W "${flags}" -- $cur) $(compgen -f -X '!*.@(json|csv)' -- $cur));; esac`,
     "}",
     "complete -F _keifu_tui keifu-tui",
@@ -264,7 +277,7 @@ export function completions(shell: string): string {
     "  '--view[view]:view:(tree list timeline graph)' \\",
     "  '--query[query verb]:verb:(" + verbs + ")' \\",
     "  '--diff[compare two files]:a:_files -g *.(json|csv)' '--exit-code[diff exits 1 on differences]' \\",
-    "  '--theme[theme]:theme:(hc)' '--of[part for qty]:part:' \\",
+    "  '--theme[theme]:theme:(hc)' '--of[part for qty]:part:' '--format[output format]:format:(csv)' \\",
     "  '--completions[shell completions]:shell:(bash zsh fish)' '--help[help]' '--version[version]' \\",
     "  '*:data file:_files -g *.(json|csv)'",
   ].join("\n");
@@ -278,13 +291,14 @@ export function completions(shell: string): string {
     "complete -c keifu-tui -l exit-code -d 'diff exits 1 on differences'",
     "complete -c keifu-tui -l theme -xa 'hc'",
     "complete -c keifu-tui -l of -r",
+    "complete -c keifu-tui -l format -xa 'csv'",
     "complete -c keifu-tui -l completions -xa 'bash zsh fish'",
     "complete -c keifu-tui -l help",
     "complete -c keifu-tui -l version",
   ].join("\n");
 }
 
-interface Args { file?: string; view: View; print: boolean; help: boolean; version: boolean; splash: boolean; json: boolean; exitCode: boolean; theme?: string; completions?: string; query?: { verb: QueryVerb; args: string[]; of?: string }; diff?: [string, string] }
+interface Args { file?: string; view: View; print: boolean; help: boolean; version: boolean; splash: boolean; json: boolean; exitCode: boolean; theme?: string; completions?: string; format?: "csv"; query?: { verb: QueryVerb; args: string[]; of?: string }; diff?: [string, string] }
 export function parseArgs(argv: string[]): Args {
   const args: Args = { view: "tree", print: false, help: false, version: false, splash: true, json: false, exitCode: false };
   for (let i = 0; i < argv.length; i++) {
@@ -327,6 +341,13 @@ export function parseArgs(argv: string[]): Args {
       args.theme = v;
     }
     else if (a === "--exit-code") args.exitCode = true;
+    else if (a === "--format" || a.startsWith("--format=")) {
+      if (args.format) throw new Error("--format given twice");
+      const v = a === "--format" ? argv[++i] : a.slice(9);
+      if (!v || v.startsWith("--")) throw new Error("--format needs a value: --format csv");
+      if (v !== "csv") throw new Error(`unknown format: ${v} (use csv)`);
+      args.format = v;
+    }
     else if (a === "--completions") {
       const shell = argv[++i];
       if (!shell || !["bash", "zsh", "fish"].includes(shell)) throw new Error("--completions needs bash | zsh | fish");
@@ -346,6 +367,9 @@ export function parseArgs(argv: string[]): Args {
   if (args.diff && args.file) throw new Error("--diff takes its two files; do not also give a data file");
   if (args.diff && args.query) throw new Error("--diff and --query cannot be combined");
   if (args.exitCode && !args.diff) throw new Error("--exit-code only goes with --diff");
+  if (args.format && args.json) throw new Error("--format csv and --json cannot be combined; pick one output shape");
+  if (args.format && !(args.query?.verb === "qty"))
+    throw new Error("--format csv only goes with --query qty <id> [--of <part>]");
   return args;
 }
 
@@ -359,6 +383,8 @@ Usage:
            where-used <id> | qty <id> [--of <part>]
              (direct users / quantity roll-up / one part's count)
     --json also shapes --print output. Queries are read-only.
+    qty also takes --format csv (id,label,qty; every row, for sheets);
+    --format csv and --json cannot be combined.
   keifu-tui --diff <a.json> <b.json> [--json] [--exit-code] [--print]
     Show added / removed / changed nodes and edges. Read-only.
     Nodes and edges only: events/dates changes (and meta beyond
@@ -387,6 +413,8 @@ Keys (interactive TUI):
   /           search           n          next match
   Enter       re-root here     Backspace  back to all roots
   u           where-used tree  z / Space  fold / unfold
+  c / C       next / prev change (diff mode)  click row  select
+  double-click  re-root here   wheel      scroll (selection stays)
   [ / ]       right pane: detail / needs / used-by
   s           replay splash    h          help
   q           quit
@@ -454,7 +482,9 @@ export const HELP_LINES = [
   "│  [ / ]           detail/needs/used │",
   "│  m, click mark   open the menu     │",
   "│  s               replay splash     │",
-  "│  wheel           scroll selection  │",
+  "│  click / dbl     select / re-root  │",
+  "│  wheel           scroll rows       │",
+  "│  c / C           change jump(diff) │",
   "│  q               quit              │",
   "│  (any key closes this help)        │",
   "└────────────────────────────────────┘",
@@ -533,6 +563,11 @@ export interface UiState {
   /** Diff display marks (+/-/~/), when opened via --diff in a TTY. */
   diffMarks: ReadonlyMap<string, DiffStatus> | undefined;
   diffEdgeMarks: ReadonlyMap<string, EdgeMark> | undefined;
+  /** First visible body row. Wheel moves it without moving selection;
+   *  selection moves pull it only as far as visibility requires. */
+  scrollTop: number;
+  /** Last row click (for double-click re-root); time comes via ctx.now. */
+  lastClick: { row: number; at: number } | undefined;
   effect: UiEffect;
   /** Set when effect is "import": the path the shell should load. */
   importPath: string | undefined;
@@ -543,7 +578,13 @@ export interface UiState {
  *  reducer accepts it via ctx and recomputes only when the shape key
  *  no longer matches the state. */
 export interface UiModel { key: string; lines: FrameLine[]; order: string[]; rows: number[] }
-export interface UiCtx { data: KeifuData; model?: UiModel }
+export interface UiCtx {
+  data: KeifuData; model?: UiModel;
+  /** Terminal size for scroll/click geometry; defaults 100x30. */
+  viewport?: { width: number; height: number };
+  /** Clock for double-click detection; the shell passes Date.now(). */
+  now?: number;
+}
 
 const treeOptsOf = (s: UiState): TreeOptions => ({
   rootId: s.rootId, reverse: s.reverse,
@@ -585,6 +626,7 @@ export function initialUiState(data: KeifuData, view: View, diffMarks?: Readonly
     view, selRow: 0, selectedId: undefined, rootId: undefined, reverse: false,
     navStack: [], foldedForward: new Set(), foldedReverse: new Set(), foldVersion: 0, mode: "main", menuCursor: 0,
     promptText: "", searchTerm: "", status: "", detailTab: "detail", diffMarks, diffEdgeMarks,
+    scrollTop: 0, lastClick: undefined,
     effect: "none", importPath: undefined,
   };
   const m = viewModel(data, s);
@@ -599,7 +641,7 @@ export function applyImport(s: UiState, data: KeifuData, path: string): UiState 
   const next: UiState = {
     ...s, rootId: undefined, reverse: false, navStack: [], foldedForward: new Set(), foldedReverse: new Set(),
     foldVersion: s.foldVersion + 1, mode: "main", effect: "none", importPath: undefined, diffMarks: undefined, diffEdgeMarks: undefined,
-    status: `loaded: ${path} (${data.nodes.length} nodes)`,
+    status: `loaded: ${path} (${data.nodes.length} nodes)`, scrollTop: 0, lastClick: undefined,
   };
   const m = viewModel(data, next);
   next.selRow = m.rows[0] ?? 0;
@@ -611,16 +653,26 @@ export function applyImportError(s: UiState, status: string): UiState {
   return { ...s, mode: "main", effect: "none", importPath: undefined, status };
 }
 
+const bodyHOf = (ctx: UiCtx): number => frameGeometry(ctx.viewport?.width ?? 100, ctx.viewport?.height ?? 30).bodyH;
+/** Pull scrollTop the minimum amount that keeps selRow on screen. */
+function ensureVisible(s: UiState, ctx: UiCtx): UiState {
+  const { lines } = modelFor(s, ctx);
+  const bodyH = bodyHOf(ctx);
+  let scrollTop = Math.min(Math.max(0, s.scrollTop), Math.max(0, lines.length - bodyH));
+  if (s.selRow < scrollTop) scrollTop = s.selRow;
+  else if (s.selRow >= scrollTop + bodyH) scrollTop = s.selRow - bodyH + 1;
+  return scrollTop === s.scrollTop ? s : { ...s, scrollTop };
+}
 function moveSel(s: UiState, ctx: UiCtx, d: number): UiState {
   const { lines, rows } = modelFor(s, ctx);
   if (!rows.length) return s;
   const cur = Math.max(0, rows.indexOf(s.selRow));
   const selRow = rows[Math.min(rows.length - 1, Math.max(0, cur + d))]!;
-  return { ...s, selRow, selectedId: lines[selRow]?.nodeId };
+  return ensureVisible({ ...s, selRow, selectedId: lines[selRow]?.nodeId }, ctx);
 }
 function jumpToRow(s: UiState, ctx: UiCtx, row: number): UiState {
   const { lines } = modelFor(s, ctx);
-  return lines[row]?.nodeId ? { ...s, selRow: row, selectedId: lines[row]!.nodeId } : s;
+  return lines[row]?.nodeId ? ensureVisible({ ...s, selRow: row, selectedId: lines[row]!.nodeId }, ctx) : s;
 }
 function findNext(s: UiState, ctx: UiCtx, term: string, from: number): UiState {
   const t = term.toLowerCase();
@@ -629,7 +681,7 @@ function findNext(s: UiState, ctx: UiCtx, term: string, from: number): UiState {
     const i = (from + k) % lines.length;
     const l = lines[i]!;
     if (l.nodeId && (l.text.toLowerCase().includes(t) || l.nodeId.toLowerCase().includes(t)))
-      return { ...s, selRow: i, selectedId: l.nodeId, status: `/${term} — ${l.nodeId}` };
+      return ensureVisible({ ...s, selRow: i, selectedId: l.nodeId, status: `/${term} — ${l.nodeId}` }, ctx);
   }
   return { ...s, status: `/${term} — no match` };
 }
@@ -639,7 +691,7 @@ function setView(s: UiState, ctx: UiCtx, v: View): UiState {
   // No fallback to the old id: a view with no node rows (timeline
   // without day data) must not keep a selection its lines do not show
   // (footer read 0/0, detail pane showed an unselected node).
-  return { ...next, selRow: t.selRow, selectedId: t.selectedId };
+  return ensureVisible({ ...next, selRow: t.selRow, selectedId: t.selectedId }, ctx);
 }
 /** The one place rootId/reverse change: push/pop the nav stack and resync
  *  row+id against the new lines. */
@@ -649,7 +701,7 @@ function gotoNav(s: UiState, ctx: UiCtx, target: NavState, push = true): UiState
     navStack: push ? [...s.navStack, { rootId: s.rootId, reverse: s.reverse }] : s.navStack,
   };
   const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
-  return { ...next, selRow: t.selRow, selectedId: t.selectedId };
+  return ensureVisible({ ...next, selRow: t.selRow, selectedId: t.selectedId }, ctx);
 }
 function openMenu(s: UiState): UiState {
   const sel = menuSelectable();
@@ -752,23 +804,45 @@ export function step(s0: UiState, key: string, ctx: UiCtx): UiState {
     // Folding shrinks lines above a deep occurrence of the selected node;
     // resync row+id against the new lines or the selection drifts.
     const t = navTarget(modelFor(next, ctx).lines, s.selectedId);
-    return { ...next, selRow: t.selRow, selectedId: t.selectedId };
+    return ensureVisible({ ...next, selRow: t.selRow, selectedId: t.selectedId }, ctx);
   }
   if (key === "[" || key === "]") {
     const i = DETAIL_TABS.indexOf(s.detailTab);
     const detailTab = DETAIL_TABS[(i + (key === "]" ? 1 : DETAIL_TABS.length - 1)) % DETAIL_TABS.length]!;
     return { ...s, detailTab, status: `pane: ${detailTab}` };
   }
+  if ((key === "c" || key === "C") && s.diffMarks) {
+    // Diff mode: jump between changed rows (any + / - / ~ line), wrapping.
+    const { lines } = modelFor(s, ctx);
+    const changed = lines.map((l, i) => (l.status && l.nodeId ? i : -1)).filter((i) => i >= 0);
+    if (!changed.length) return { ...s, status: "diff: no changed rows" };
+    const dir = key === "c" ? 1 : -1;
+    const target = dir > 0
+      ? changed.find((i) => i > s.selRow) ?? changed[0]!
+      : [...changed].reverse().find((i) => i < s.selRow) ?? changed[changed.length - 1]!;
+    const nth = changed.indexOf(target) + 1;
+    return ensureVisible({ ...s, selRow: target, selectedId: lines[target]!.nodeId,
+      status: `change ${nth}/${changed.length}: ${lines[target]!.nodeId}` }, ctx);
+  }
   if (key === "n" && s.searchTerm) return findNext(s, ctx, s.searchTerm, s.selRow);
   return unhandled;
 }
 
 /** One mouse press (SGR button + 1-based x/y) through the UI. Wheel is
- *  buttons 64/65. Mouse never clears the status line. */
+ *  buttons 64/65 and moves scrollTop only — selection stays put (0.12;
+ *  it used to move the selection). A left-pane body click selects the
+ *  row; a second click on the same row within 400ms re-roots, like
+ *  Enter. Mouse never clears the status line. */
+export const DOUBLE_CLICK_MS = 400;
 export function stepMouse(s0: UiState, btn: number, x: number, y: number, ctx: UiCtx): UiState {
   const s: UiState = { ...s0, effect: "none", importPath: undefined };
-  if (btn === 64) return s.mode === "main" ? moveSel(s, ctx, -1) : s;
-  if (btn === 65) return s.mode === "main" ? moveSel(s, ctx, 1) : s;
+  if (btn === 64 || btn === 65) {
+    if (s.mode !== "main") return s;
+    const { lines } = modelFor(s, ctx);
+    const maxTop = Math.max(0, lines.length - bodyHOf(ctx));
+    const scrollTop = Math.min(maxTop, Math.max(0, s.scrollTop + (btn === 65 ? 3 : -3)));
+    return scrollTop === s.scrollTop ? s : { ...s, scrollTop };
+  }
   if (btn !== 0) return s;
   if (s.mode === "help") return { ...s, mode: "main" };
   if (s.mode === "menu") {
@@ -778,8 +852,24 @@ export function stepMouse(s0: UiState, btn: number, x: number, y: number, ctx: U
       return activateMenu({ ...s, menuCursor: itemIdx }, ctx, itemIdx);
     return { ...s, mode: "main" };
   }
-  if (s.mode === "main" && y === 1 && x <= 7) return openMenu(s);
-  return s;
+  if (s.mode !== "main") return s;
+  if (y === 1 && x <= 7) return openMenu(s);
+  // Body rows start at screen y=3 (header, top border). Left pane spans
+  // x=2..leftW+1; the right pane and borders are not clickable rows.
+  const { leftW, bodyH } = frameGeometry(ctx.viewport?.width ?? 100, ctx.viewport?.height ?? 30);
+  if (y < 3 || y >= 3 + bodyH || x < 2 || x > leftW + 1) return s;
+  const { lines } = modelFor(s, ctx);
+  const start = Math.min(Math.max(0, s.scrollTop), Math.max(0, lines.length - bodyH));
+  const row = start + (y - 3);
+  if (!lines[row]?.nodeId) return s;
+  const now = ctx.now ?? 0;
+  const dbl = s.lastClick?.row === row && now - s.lastClick.at <= DOUBLE_CLICK_MS && s.selRow === row;
+  if (dbl && s.selectedId) {
+    const next = gotoNav({ ...s, lastClick: undefined }, ctx, { rootId: s.selectedId, reverse: s.reverse });
+    return { ...next, status: `root: ${s.selectedId} (Backspace to return)` };
+  }
+  return ensureVisible({ ...s, selRow: row, selectedId: lines[row]!.nodeId,
+    lastClick: { row, at: now } }, ctx);
 }
 
 function interactive(initialData: KeifuData, initial: View, splash = true, color = true, hc = false, diffMarks?: ReadonlyMap<string, DiffStatus>, diffStatus = "", diffEdgeMarks?: ReadonlyMap<string, EdgeMark>): void {
@@ -790,7 +880,8 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   const ctx = (): UiCtx => {
     if (!modelCache || modelCache.data !== data || modelCache.model.key !== modelKeyOf(state))
       modelCache = { data, model: viewModel(data, state) };
-    return { data, model: modelCache.model };
+    return { data, model: modelCache.model,
+      viewport: { width: out.columns ?? 100, height: out.rows ?? 30 }, now: Date.now() };
   };
   const out = process.stdout;
 
@@ -810,7 +901,7 @@ function interactive(initialData: KeifuData, initial: View, splash = true, color
   const draw = () => {
     const W = out.columns ?? 100;
     const c = ctx();
-    const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model, state.detailTab);
+    const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model, state.detailTab, state.scrollTop);
     // Compose PLAIN lines first, overlay second, colour last: splicing a line
     // that already carries escape codes miscounts its display width and the
     // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -985,7 +1076,7 @@ function main(argv: string[]): number {
   if (!data) return 1;
   if (args.query) {
     try {
-      console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100, { of: args.query.of }));
+      console.log(runQuery(data, args.query.verb, args.query.args, args.json, process.stdout.columns ?? 100, { of: args.query.of, format: args.format }));
       return 0;
     } catch (e) {
       console.error(`keifu-tui: ${(e as Error).message}`);

@@ -733,7 +733,12 @@ function nodeLines(nodes: KeifuNode[], width: number): string[] {
 /** Run one query verb and format the answer. Throws on an unknown id.
  *  Human output never exceeds `width` columns and folds long lists;
  *  JSON output is never truncated. */
-export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width = 100, opts: { of?: string } = {}): string {
+const csvCell = (v: string | number): string => {
+  const t = String(v);
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
+export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width = 100, opts: { of?: string; format?: "csv" } = {}): string {
   const byId = new Map(data.nodes.map((n) => [n.id, n]));
   const brief = (n: KeifuNode) => ({ id: n.id, label: n.label, ...(n.meta?.code ? { code: n.meta.code } : {}) });
   switch (verb) {
@@ -798,6 +803,13 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
     }
     case "qty": {
       const id = args[0]!;
+      if (opts.format === "csv") {
+        // The spreadsheet mouth: every row, no human cap, RFC 4180 cells.
+        const rows = opts.of !== undefined
+          ? [{ id: opts.of, label: byId.get(opts.of)?.label ?? opts.of, qty: qtyOf(data, id, opts.of) }]
+          : qtyRollup(data, id);
+        return ["id,label,qty", ...rows.map((r) => [csvCell(r.id), csvCell(r.label), csvCell(r.qty)].join(","))].join("\n");
+      }
       if (opts.of !== undefined) {
         const part = opts.of;
         const qty = qtyOf(data, id, part);

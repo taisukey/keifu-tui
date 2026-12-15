@@ -147,11 +147,9 @@ export interface Stats {
     multiParent: number;
 }
 export declare function stats(data: KeifuData): Stats;
-/** Run one query verb and format the answer. Throws on an unknown id.
- *  Human output never exceeds `width` columns and folds long lists;
- *  JSON output is never truncated. */
 export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number, opts?: {
     of?: string;
+    format?: "csv";
 }): string;
 export type Problem = {
     kind: "duplicate-id";

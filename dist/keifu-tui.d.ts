@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { type KeifuData, type KeifuNode, type View, type DiffStatus, type EdgeMark, type FrameLine, type TreeOptions, type QueryVerb } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export declare const VERSION = "0.11.2";
+export declare const VERSION = "0.12.0";
 export type DetailTab = "detail" | "needs" | "used-by";
 export declare const DETAIL_TABS: DetailTab[];
 export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab, marks?: ReadonlyMap<string, DiffStatus>): string[];
@@ -20,6 +20,14 @@ export declare function navTarget(lines: FrameLine[], selectedId: string | undef
     selRow: number;
     selectedId: string | undefined;
 };
+/** Pane geometry shared by buildFrame and mouse hit-testing: one source,
+ *  so a click can never land on a different row than the one drawn. */
+export declare function frameGeometry(width?: number, height?: number): {
+    leftW: number;
+    rightW: number;
+    bodyH: number;
+    narrow: boolean;
+};
 export interface Frame {
     header: string;
     top: string;
@@ -36,7 +44,7 @@ export interface Frame {
 export declare function buildFrame(data: KeifuData, view: View, selectedId: string | undefined, width?: number, height?: number, selectedRow?: number, opts?: TreeOptions, pre?: {
     lines: FrameLine[];
     order: string[];
-}, detailTab?: DetailTab): Frame;
+}, detailTab?: DetailTab, scrollTop?: number): Frame;
 /** The full screen with the menu open, as plain text (no escape codes). */
 export declare function renderMenuFrame(data: KeifuData, view: View, selectedId: string | undefined, cursor: number, width?: number, height?: number): string;
 /** The full TUI screen as plain text (no escape codes) — used by tests and screenshots. */
@@ -58,6 +66,7 @@ interface Args {
     exitCode: boolean;
     theme?: string;
     completions?: string;
+    format?: "csv";
     query?: {
         verb: QueryVerb;
         args: string[];
@@ -114,6 +123,14 @@ export interface UiState {
     /** Diff display marks (+/-/~/), when opened via --diff in a TTY. */
     diffMarks: ReadonlyMap<string, DiffStatus> | undefined;
     diffEdgeMarks: ReadonlyMap<string, EdgeMark> | undefined;
+    /** First visible body row. Wheel moves it without moving selection;
+     *  selection moves pull it only as far as visibility requires. */
+    scrollTop: number;
+    /** Last row click (for double-click re-root); time comes via ctx.now. */
+    lastClick: {
+        row: number;
+        at: number;
+    } | undefined;
     effect: UiEffect;
     /** Set when effect is "import": the path the shell should load. */
     importPath: string | undefined;
@@ -131,6 +148,13 @@ export interface UiModel {
 export interface UiCtx {
     data: KeifuData;
     model?: UiModel;
+    /** Terminal size for scroll/click geometry; defaults 100x30. */
+    viewport?: {
+        width: number;
+        height: number;
+    };
+    /** Clock for double-click detection; the shell passes Date.now(). */
+    now?: number;
 }
 export declare function viewModel(data: KeifuData, s: UiState): UiModel;
 export declare function initialUiState(data: KeifuData, view: View, diffMarks?: ReadonlyMap<string, DiffStatus>, diffEdgeMarks?: ReadonlyMap<string, EdgeMark>): UiState;
@@ -145,5 +169,9 @@ export declare function applyImportError(s: UiState, status: string): UiState;
  *  lines[selRow].nodeId === selectedId, and selRow is in bounds. */
 export declare function step(s0: UiState, key: string, ctx: UiCtx): UiState;
 /** One mouse press (SGR button + 1-based x/y) through the UI. Wheel is
- *  buttons 64/65. Mouse never clears the status line. */
+ *  buttons 64/65 and moves scrollTop only — selection stays put (0.12;
+ *  it used to move the selection). A left-pane body click selects the
+ *  row; a second click on the same row within 400ms re-roots, like
+ *  Enter. Mouse never clears the status line. */
+export declare const DOUBLE_CLICK_MS = 400;
 export declare function stepMouse(s0: UiState, btn: number, x: number, y: number, ctx: UiCtx): UiState;

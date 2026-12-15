@@ -1,0 +1,29 @@
+name: Publish (provenance)
+# Manual only, by design: the standing release path is still the local
+# publish script on the M1. This workflow exists so that switching to
+# npm provenance is a decision, not a project. Before first use, npm
+# needs a trusted publisher for this package pointing at this repo and
+# this workflow file (npmjs.com -> package -> Settings -> Trusted
+# Publisher), or an NPM_TOKEN secret as the auth fallback.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write # required for npm publish --provenance (OIDC)
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm test
+      # dist/ is committed; refuse to publish a stale build
+      - run: npm run build && git diff --exit-code dist
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -19,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.11.1";
+export const VERSION = "0.11.2";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
@@ -379,6 +379,8 @@ Usage:
     --json also shapes --print output. Queries are read-only.
   keifu-tui --diff <a.json> <b.json> [--json] [--exit-code] [--print]
     Show added / removed / changed nodes and edges. Read-only.
+    Nodes and edges only: events/dates changes (and meta beyond
+    code/note/role) are not shown.
     In a terminal it opens the merged tree with + / - / ~ marks;
     --print shows the same marked tree as plain text.
     --exit-code makes --diff exit 1 when there are differences.
@@ -411,6 +413,8 @@ Without a TTY (or with --print) it is a plain CLI: one view as text.
 
 Data: the keifu grammar — { grammar?, nodes, edges, events?, dates? } JSON,
   or CSV (header id,label,kind,group,day,parent,qty,code,note).
+  qty must not be negative (zero is allowed); duplicate edges are
+  kept as written and each one counts in quantity roll-ups.
 Same file as @taisukey/keifu. Zero runtime dependencies.`;
 export const MENU_ITEMS = [
     { id: "import", label: "Import file…", shortcut: "i" },

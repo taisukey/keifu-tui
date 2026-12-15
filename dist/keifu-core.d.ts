@@ -71,7 +71,10 @@ export interface TreeOptions {
      *  with different quantities stay distinct. */
     edgeMarks?: ReadonlyMap<string, EdgeMark>;
 }
-export declare const edgeMarkKey: (from: string, to: string, qty?: number) => string;
+/** Mark key for one edge occurrence. Identical parallel edges (same
+ *  from/to/qty) are told apart by occurrence index in merged-edge
+ *  order; occurrence 0 keeps the historical key shape. */
+export declare const edgeMarkKey: (from: string, to: string, qty?: number, occurrence?: number) => string;
 export declare function treeLines(data: KeifuData, opts?: TreeOptions): FrameLine[];
 export declare function listLines(data: KeifuData): FrameLine[];
 export declare function timelineLines(data: KeifuData): FrameLine[];

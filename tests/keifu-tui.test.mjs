@@ -280,7 +280,7 @@ test("diff: added, removed and changed nodes and edges", () => {
 });
 
 test("diff: identical files say no differences", () => {
-  assert.equal(runDiff(data, data, false), "no differences");
+  assert.equal(runDiff(data, data, false), "no differences (nodes and edges only; events/dates changes are not shown)");
 });
 
 test("stripControls removes escape sequences from data strings", () => {
@@ -727,12 +727,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.11\.1/);
+    assert.match(out, /wrapper ran 0\.11\.2/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.11.1");
+  assert.equal(out.trim(), "keifu-tui 0.11.2");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -1138,4 +1138,69 @@ test("検品10: timeline with many distinct days stays linear", () => {
     { id: "a", label: "A", group: "10" }, { id: "b", label: "B", group: "2" }, { id: "c", label: "C", group: "a" },
   ], edges: [] });
   assert.deepEqual(listed.split("\n").filter((l) => l.startsWith("##")), ["## 10", "## 2", "## a"]);
+});
+
+// ---------- 2026-12-15 adjudication: diff scope, parallel-edge marks,
+// negative qty, cycle errors, combining-mark width ----------
+
+test("adjudication 1: diff scope is stated; events-only change is not a difference", () => {
+  const b = JSON.parse(JSON.stringify(data));
+  b.events = [...(b.events ?? []), { day: 9, text: "new event" }];
+  assert.match(runDiff(data, b, false), /^no differences \(nodes and edges only/);
+  const c = JSON.parse(JSON.stringify(data));
+  c.nodes[0].label = "Renamed";
+  assert.match(runDiff(data, c, false), /\(nodes and edges only; events\/dates changes are not shown\)$/);
+});
+
+test("adjudication 2: identical parallel edges keep multiplicity and exact marks", () => {
+  const N = (id) => ({ id, label: id });
+  const two = { nodes: [N("r"), N("x")], edges: [{ from: "r", to: "x", qty: 2 }, { from: "r", to: "x", qty: 2 }] };
+  const one = { nodes: [N("r"), N("x")], edges: [{ from: "r", to: "x", qty: 2 }] };
+  // 2 -> 1: one removed edge, one removed mark, kept line unmarked
+  let m = mergeDiff(two, one);
+  assert.equal(diffData(two, one).removed.edges.length, 1);
+  assert.equal(m.edgeMarks.size, 1);
+  let lines = treeLines(m.data, { marks: m.marks, edgeMarks: m.edgeMarks }).map((l) => l.text);
+  assert.equal(lines.filter((l) => l.includes("- x")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("x ×2") && !l.includes("- x")).length, 1);
+  // 1 -> 2: one added edge, one added mark
+  m = mergeDiff(one, two);
+  assert.equal(m.edgeMarks.size, 1);
+  lines = treeLines(m.data, { marks: m.marks, edgeMarks: m.edgeMarks }).map((l) => l.text);
+  assert.equal(lines.filter((l) => l.includes("+ x")).length, 1);
+  // 2 -> 0 and 0 -> 2: counts agree both ways
+  const zero = { nodes: [N("r"), N("x")], edges: [] };
+  assert.equal(mergeDiff(two, zero).edgeMarks.size, 2);
+  assert.equal(mergeDiff(zero, two).edgeMarks.size, 2);
+});
+
+test("adjudication 3: negative qty is refused by name; zero is allowed", () => {
+  assert.throws(() => parseCsv("id,parent,qty\nr,,\nx,r,-2\n"), /csv line 3: qty must not be negative/);
+  const zero = parseCsv("id,parent,qty\nr,,\nx,r,0\n");
+  assert.deepEqual(qtyRollup(zero, "r"), []); // zero contributes nothing
+  const tmp = join(root, "tests", ".tmp-negqty.json");
+  writeFileSync(tmp, JSON.stringify({ nodes: [{ id: "r", label: "r" }, { id: "x", label: "x" }], edges: [{ from: "r", to: "x", qty: -1 }] }));
+  try { assert.throws(() => loadData(tmp), /edges\[0\]\.qty must not be negative/); }
+  finally { unlinkSync(tmp); }
+});
+
+test("adjudication 5a: qty roll-up on a cycle throws by name, not empty", () => {
+  const N = (id) => ({ id, label: id });
+  const cyc = { nodes: [N("a"), N("b")], edges: [{ from: "a", to: "b" }, { from: "b", to: "a" }] };
+  assert.throws(() => qtyRollup(cyc, "a"), /hits a cycle/);
+  assert.throws(() => totalFromRoots(cyc, "a"), /hits a cycle/);
+  const partial = { nodes: [N("r"), N("a"), N("b")], edges: [{ from: "r", to: "a" }, { from: "a", to: "b" }, { from: "b", to: "a" }] };
+  assert.throws(() => qtyRollup(partial, "r"), /hits a cycle at/);
+  const selfLoop = { nodes: [N("a")], edges: [{ from: "a", to: "a" }] };
+  assert.throws(() => qtyRollup(selfLoop, "a"), /hits a cycle/);
+});
+
+test("adjudication 5b: Hebrew points and Devanagari Mn marks are zero-width", () => {
+  assert.equal(strWidth("\u05D0\u05B0"), 1); // alef + sheva
+  assert.equal(strWidth("\u0915\u093F"), 2); // ka + i-sign (Mc, spacing: stays 1)
+  assert.equal(strWidth("\u0915\u094D\u0937"), 2); // k + virama + ssa
+  assert.equal(charWidth(0x05b0), 0);
+  assert.equal(charWidth(0x094d), 0);
+  assert.equal(charWidth(0x093e), 1); // aa-sign is Mc
+  assert.equal(charWidth(0x05be), 1); // maqaf punctuation stays 1
 });

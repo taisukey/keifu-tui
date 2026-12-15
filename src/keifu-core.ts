@@ -136,7 +136,11 @@ export interface TreeOptions {
    *  with different quantities stay distinct. */
   edgeMarks?: ReadonlyMap<string, EdgeMark>;
 }
-export const edgeMarkKey = (from: string, to: string, qty?: number): string => `${from}\0${to}\0${qty ?? ""}`;
+/** Mark key for one edge occurrence. Identical parallel edges (same
+ *  from/to/qty) are told apart by occurrence index in merged-edge
+ *  order; occurrence 0 keeps the historical key shape. */
+export const edgeMarkKey = (from: string, to: string, qty?: number, occurrence = 0): string =>
+  `${from}\0${to}\0${qty ?? ""}${occurrence ? `\0${occurrence}` : ""}`;
 
 const PREFIX_CAP = 40;
 
@@ -154,6 +158,7 @@ export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] 
         : !(parents.get(n.id) ?? []).some((e) => byId.has(e.from)));
   const out: FrameLine[] = [];
   const expanded = new Set<string>();
+  const edgeSeen = new Map<string, number>();
   type Item = { node: KeifuNode; prefix: string; isLast: boolean; isRoot: boolean; suffix: string; depth: number; edgeMark?: EdgeMark };
   const stack: Item[] = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
   while (stack.length) {
@@ -178,7 +183,10 @@ export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] 
     const items: Item[] = [];
     kids.forEach((e, i) => {
       const c = byId.get(nextId(e)); if (!c) return;
-      const em = opts.edgeMarks?.get(edgeMarkKey(e.from, e.to, e.qty));
+      const baseKey = edgeMarkKey(e.from, e.to, e.qty);
+      const occurrence = edgeSeen.get(baseKey) ?? 0;
+      edgeSeen.set(baseKey, occurrence + 1);
+      const em = opts.edgeMarks?.get(edgeMarkKey(e.from, e.to, e.qty, occurrence));
       // A changed edge shows both quantities in place of the new one.
       const suffix = em?.note ? ` ${em.note}${e.type === "derive" ? " (derive)" : ""}${e.label ? ` — ${e.label}` : ""}` : edgeSuffix(e);
       items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix, depth: depth + 1, edgeMark: em });
@@ -281,6 +289,11 @@ export function charWidth(cp: number): number {
   if (cp === 0) return 0;
   if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0;
   if ((cp >= 0x300 && cp <= 0x36f) || cp === 0x3099 || cp === 0x309a) return 0; // combining marks (incl. NFD kana voicing)
+  if ((cp >= 0x591 && cp <= 0x5bd) || cp === 0x5bf || (cp >= 0x5c1 && cp <= 0x5c2) ||
+      (cp >= 0x5c4 && cp <= 0x5c5) || cp === 0x5c7) return 0; // Hebrew accents/points (Mn)
+  if ((cp >= 0x900 && cp <= 0x902) || cp === 0x93a || cp === 0x93c ||
+      (cp >= 0x941 && cp <= 0x948) || cp === 0x94d ||
+      (cp >= 0x951 && cp <= 0x957) || (cp >= 0x962 && cp <= 0x963)) return 0; // Devanagari Mn marks (spacing Mc signs stay 1)
   if (cp >= 0xfe00 && cp <= 0xfe0f) return 0; // variation selectors (text/emoji presentation)
   if (cp === 0x200c || cp === 0x200d) return 0; // ZWNJ / ZWJ join, they do not advance
   if (cp >= 0x1f3fb && cp <= 0x1f3ff) return 0; // emoji skin-tone modifiers ride the base glyph
@@ -474,6 +487,11 @@ export function qtyRollup(data: KeifuData, id: string): { id: string; label: str
       if (--indeg[w] === 0) queue.push(w);
     }
   }
+  // A cycle reachable from `id` never drains its indegrees; called
+  // directly on unvalidated data this used to return [] silently.
+  const stuck = reachable.find((v) => indeg[v]! > 0);
+  if (stuck !== undefined)
+    throw new Error(`qty roll-up from "${id}" hits a cycle at "${data.nodes[stuck]!.id}"; validate the data first`);
   const out: { id: string; label: string; qty: number }[] = [];
   for (const v of reachable) {
     if (v === start || amount[v] === 0) continue;
@@ -532,6 +550,9 @@ export function totalFromRoots(data: KeifuData, id: string): number {
       if (--kidsIn[p] === 0) queue.push(p);
     }
   }
+  const stuckUp = members.find((v) => kidsIn[v]! > 0);
+  if (stuckUp !== undefined)
+    throw new Error(`total from roots for "${id}" hits a cycle at "${data.nodes[stuckUp]!.id}"; validate the data first`);
   let total = 0;
   for (const v of members)
     if (g.radjOff[v + 1]! - g.radjOff[v]! === 0) total += f[v]!;
@@ -932,7 +953,10 @@ export function diffIsEmpty(d: Diff): boolean {
 export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100): string {
   const d = diffData(a, b);
   if (json) return JSON.stringify({ schema: SCHEMA_VERSION, diff: d }, null, 1);
-  if (diffIsEmpty(d)) return "no differences";
+  // Scope, stated where the answer lands: nodes and edges only.
+  // events/dates changes (and meta beyond code/note/role) are not shown,
+  // so "no differences" must not read as "files are identical".
+  if (diffIsEmpty(d)) return "no differences (nodes and edges only; events/dates changes are not shown)";
   const lines: string[] = [];
   const section = (title: string, items: string[]) => {
     if (!items.length) return;
@@ -953,6 +977,7 @@ export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100):
   const total = d.added.nodes.length + d.removed.nodes.length + d.changed.nodes.length +
     d.added.edges.length + d.removed.edges.length + d.changed.edges.length;
   lines.push(`${total} change${total === 1 ? "" : "s"}`);
+  lines.push("(nodes and edges only; events/dates changes are not shown)");
   return lines.join("\n");
 }
 
@@ -968,8 +993,29 @@ export function mergeDiff(a: KeifuData, b: KeifuData): { data: KeifuData; marks:
   for (const n of d.removed.nodes) marks.set(n.id, "removed");
   for (const c of d.changed.nodes) marks.set(c.id, "changed");
   const edgeMarks = new Map<string, EdgeMark>();
-  for (const e of d.added.edges) edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "added" });
-  for (const e of d.removed.edges) edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty), { status: "removed" });
+  // Occurrence index of each b edge among identical (from,to,qty)
+  // parallels, so marks land on the exact line: a=2 identical edges,
+  // b=1 used to collapse to one line wearing the removed mark, while
+  // the diff count said one edge was removed.
+  const bOccurrence = new Map<KeifuEdge, number>();
+  const bKeyCount = new Map<string, number>();
+  for (const e of b.edges) {
+    const k = edgeMarkKey(e.from, e.to, e.qty);
+    const occ = bKeyCount.get(k) ?? 0;
+    bOccurrence.set(e, occ);
+    bKeyCount.set(k, occ + 1);
+  }
+  for (const e of d.added.edges)
+    edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty, bOccurrence.get(e) ?? 0), { status: "added" });
+  const removedSeen = new Map<string, number>();
+  for (const e of d.removed.edges) {
+    const k = edgeMarkKey(e.from, e.to, e.qty);
+    const nth = removedSeen.get(k) ?? 0;
+    removedSeen.set(k, nth + 1);
+    // Removed edges follow b's in the merged list, so their occurrence
+    // continues after b's identical parallels.
+    edgeMarks.set(edgeMarkKey(e.from, e.to, e.qty, (bKeyCount.get(k) ?? 0) + nth), { status: "removed" });
+  }
   // Index b's edges by endpoints once: a find() per changed edge made
   // mergeDiff quadratic (20k label changes ≈ 1.3s), and taking the first
   // parallel edge put the ~ mark on the wrong line when only a later
@@ -990,17 +1036,14 @@ export function mergeDiff(a: KeifuData, b: KeifuData): { data: KeifuData; marks:
     // The merged tree carries the new edge, so key by its new qty; when
     // qty did not change, the claimed edge's qty is the key.
     const qty = c.fields.qty ? newQty : match?.qty;
-    edgeMarks.set(edgeMarkKey(c.from, c.to, qty), { status: "changed", ...(note ? { note } : {}) });
+    edgeMarks.set(edgeMarkKey(c.from, c.to, qty, match ? bOccurrence.get(match) ?? 0 : 0),
+      { status: "changed", ...(note ? { note } : {}) });
   }
   const nodes = [...b.nodes, ...d.removed.nodes];
-  const seenEdge = new Set<string>();
-  const edges: KeifuEdge[] = [];
-  for (const e of [...b.edges, ...d.removed.edges]) {
-    const k = `${e.from}\0${e.to}\0${e.qty ?? ""}\0${e.label ?? ""}\0${e.type ?? ""}\0${e.day ?? ""}`;
-    if (seenEdge.has(k)) continue;
-    seenEdge.add(k);
-    edges.push(e);
-  }
+  // Multiplicity is kept: identical parallel edges each get a line, so
+  // mark counts and diff counts agree. (Unchanged duplicates now show
+  // as the duplicate lines they are, instead of collapsing to one.)
+  const edges: KeifuEdge[] = [...b.edges, ...d.removed.edges];
   return { data: { grammar: b.grammar, nodes, edges, events: b.events, dates: b.dates }, marks, edgeMarks };
 }
 
@@ -1095,6 +1138,8 @@ export function parseCsv(text: string): KeifuData {
     const parent = col(fields, "parent");
     if (qty !== undefined && !parent)
       throw new Error(`csv line ${line}: qty needs a parent (it is the edge quantity)`);
+    if (qty !== undefined && qty < 0)
+      throw new Error(`csv line ${line}: qty must not be negative (got ${qty})`);
     let node = nodes.get(id);
     if (!node) { node = { id, label: id }; nodes.set(id, node); }
     const labelText = col(fields, "label");
@@ -1145,6 +1190,8 @@ export function loadData(path: string): KeifuData {
       throw new Error(`edges[${i}] needs string \`from\` and \`to\``);
     if (e.qty !== undefined && (typeof e.qty !== "number" || !Number.isFinite(e.qty)))
       throw new Error(`edges[${i}].qty must be a finite number`);
+    if (e.qty !== undefined && e.qty < 0)
+      throw new Error(`edges[${i}].qty must not be negative (got ${e.qty} on ${e.from} -> ${e.to})`);
     if (e.day !== undefined && (typeof e.day !== "number" || !Number.isFinite(e.day)))
       throw new Error(`edges[${i}].day must be a finite number`);
     for (const f of ["label", "type"] as const)

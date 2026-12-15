@@ -723,7 +723,7 @@ test("0.10.1: totalFromRoots equals the per-root roll-up (sample + random DAG)",
 });
 
 test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI", () => {
-  const wrapper = join(tmpdir(), "my-keifu-tui.js");
+  const wrapper = join(tmpdir(), "my-keifu-tui.mjs");
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });

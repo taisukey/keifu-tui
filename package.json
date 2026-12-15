@@ -58,6 +58,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/keifu-tui.js",
     "test": "npm run build && node --test tests/keifu-tui.test.mjs",
+    "screenshot": "node tools/screenshot.mjs",
     "prepublishOnly": "npm test"
   },
   "type": "module",

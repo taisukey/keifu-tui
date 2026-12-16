@@ -1,3 +1,7 @@
 node_modules/
 *.tgz
 keifu-tui-publish.command
+.env
+.env.*
+.claude/
+.cursor/

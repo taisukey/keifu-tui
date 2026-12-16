@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, missingAbove, missingInRollup, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.13.0";
+export const VERSION = "0.14.0";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;

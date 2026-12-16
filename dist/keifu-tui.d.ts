@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { type KeifuData, type KeifuNode, type View, type DiffStatus, type EdgeMark, type FrameLine, type TreeOptions, type QueryVerb } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export declare const VERSION = "0.13.0";
+export declare const VERSION = "0.14.0";
 export type DetailTab = "detail" | "needs" | "used-by";
 export declare const DETAIL_TABS: DetailTab[];
 export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab, marks?: ReadonlyMap<string, DiffStatus>): string[];

@@ -741,12 +741,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.13\.0/);
+    assert.match(out, /wrapper ran 0\.14\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.13.0");
+  assert.equal(out.trim(), "keifu-tui 0.14.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {

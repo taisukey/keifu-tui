@@ -30,8 +30,8 @@ keifu is one grammar — `nodes` / `edges` / `day` / `group` — with a renderer
 
 Written in TypeScript. Zero runtime dependencies. Two files:
 
-- query core — `@taisukey/keifu-tui/core`, 15.8 KB gzipped
-- terminal shell — 30.7 KB gzipped together with the core
+- query core — `@taisukey/keifu-tui/core`, 16.8 KB gzipped
+- terminal shell — 34.1 KB gzipped together with the core
 
 ![keifu-tui: full-screen TUI with view tabs, a tree pane and a detail pane](docs/screenshot.png)
 

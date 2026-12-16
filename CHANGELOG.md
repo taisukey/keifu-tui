@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (2026-12-16)
 
 - Missing quantities: an edge whose qty is not decided yet carries
   `missing` with a family-vocabulary reason (`unweighed` /
@@ -12,10 +12,10 @@
   missing qty keep their row, `stats` counts `missingEdges`, and
   `diff` shows qty → missing as a changed edge. See
   docs/missing.md. Conformance fixture gains missing cases
-  (ok-missing-qty applies to keifu-tui/keifu-mcp; copies in
-  keifu/ohgi/holon pending sync).
+  (ok-missing-qty applies to keifu-tui/keifu-mcp; copies synced
+  to keifu/ohgi/holon, which refuse or record edge missing).
 
-## 0.13.0 (unreleased candidate)
+## 0.13.0 (2026-12-16)
 
 - `--select-out <file>`: the round-trip port. Interactive only; on
   quit (`q` / menu Quit) the selected node is written as one line of

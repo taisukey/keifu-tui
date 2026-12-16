@@ -30,8 +30,8 @@ keifu は文法を1つ（`nodes` / `edges` / `day` / `group`）にし、役割�
 
 TypeScript 製です。実行時の依存はゼロです。ファイルは2つです。
 
-- クエリのコア — `@taisukey/keifu-tui/core`、gzip 15.8 KB
-- ターミナルの殻 — コアと合わせて gzip 30.7 KB
+- クエリのコア — `@taisukey/keifu-tui/core`、gzip 16.8 KB
+- ターミナルの殻 — コアと合わせて gzip 34.1 KB
 
 ![keifu-tui：ビューのタブ、ツリーのペイン、詳細のペインを持つ全画面 TUI](docs/screenshot.png)
 

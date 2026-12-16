@@ -1,6 +1,6 @@
 {
  "conformance": 1,
- "note": "Canonical copy: keifu-tui examples/conformance.json. Copies in keifu/ohgi/holon tests/ must match sha256 in their conformance test. Semantics: core (keifu-tui 0.12.0).",
+ "note": "Canonical copy: keifu-tui examples/conformance.json. Copies in keifu/ohgi/holon tests/ must match sha256 in their conformance test. Semantics: core (keifu-tui). Missing-qty cases added 2026-12-16: ok-missing-qty applies to keifu-tui/keifu-mcp (quantity composition); ohgi refuses missing in fromEdges/fromKeifu by design, holon/keifu copies pending sync.",
  "unchanged": {
   "case": "ok-sample",
   "root": "proj",
@@ -412,6 +412,100 @@
      {
       "from": "a",
       "to": "b"
+     }
+    ]
+   }
+  },
+  {
+   "name": "ok-missing-qty",
+   "expect": "accept",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "missing": "unknown"
+     },
+     {
+      "from": "a",
+      "to": "c",
+      "qty": 1
+     }
+    ]
+   },
+   "appliesTo": [
+    "keifu-tui",
+    "keifu-mcp"
+   ]
+  },
+  {
+   "name": "reject-qty-and-missing",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "qty": 2,
+      "missing": "unknown"
+     }
+    ]
+   }
+  },
+  {
+   "name": "reject-missing-spelling",
+   "expect": "reject",
+   "data": {
+    "grammar": 1,
+    "nodes": [
+     {
+      "id": "a",
+      "label": "A"
+     },
+     {
+      "id": "b",
+      "label": "B"
+     },
+     {
+      "id": "c",
+      "label": "C"
+     }
+    ],
+    "edges": [
+     {
+      "from": "a",
+      "to": "b",
+      "missing": "unweidhed"
      }
     ]
    }

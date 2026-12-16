@@ -124,6 +124,7 @@ TUI を組み込む側（herdr のペインやエージェント）への往復�
 - 動くサンプルは `examples/sample-parts.json` に入っています。
 - `"grammar": 1` はデータ自体の版です。無いファイルは grammar 1 として読みます。
 - CSV も開けます。`id,label,parent,qty` の列を持つ `.csv`（`examples/sample-parts.csv` 参照）は全モードで使えます。
+- 個数がまだ決まっていない辺は、理由（`unweighed` / `unpriced` / `unknown`）付きの `missing` で書けます。合計は既知分だけである事を明示します。詳しくは [docs/missing.md](docs/missing.md) を参照してください。
 
 ## ビュー
 

@@ -23,7 +23,7 @@ import {
   VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION,
   label, edgeSuffix, fit, strWidth, charWidth,
   treeLines, listLines, timelineLines, graphLines, render, detail,
-  qtyRollup, whereUsed, totalFromRoots,
+  qtyRollup, whereUsed, totalFromRoots, missingAbove, missingInRollup,
   loadData, validate, formatProblems, runQuery, runDiff,
   diffData, diffIsEmpty, mergeDiff,
   type KeifuData, type KeifuNode, type View, type DiffStatus,
@@ -79,9 +79,11 @@ export function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab,
       .sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id));
     lines = [`one ${node.id} (${node.label}) needs:`];
     if (!roll.length) lines.push("  (nothing below — a leaf part)");
-    for (const r of roll.slice(0, NEEDS_CAP)) lines.push(`  ${r.id} (${r.label}) ×${r.qty}`);
+    for (const r of roll.slice(0, NEEDS_CAP)) lines.push(`  ${r.id} (${r.label}) ×${r.qty}${r.missing ? " + ?" : ""}`);
     if (roll.length > NEEDS_CAP) lines.push(`  … and ${roll.length - NEEDS_CAP} more (${roll.length} kinds in total)`);
     else if (roll.length) lines.push(`  ${roll.length} kind${roll.length === 1 ? "" : "s"} in total`);
+    const missBelow = removed?.has(node.id) ? 0 : missingInRollup(live, node.id);
+    if (missBelow) lines.push(`  missing qty on ${missBelow} edge${missBelow === 1 ? "" : "s"} below: ×n + ? is the known part only`);
     if (removed?.size) {
       const gone = qtyRollup(data, node.id).filter((r) => removed.has(r.id));
       if (gone.length) {
@@ -94,12 +96,13 @@ export function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab,
     lines = [`${node.id} (${node.label}) is used by:`];
     if (!used.length) lines.push("  (no parents — a root)");
     for (const u of used.slice(0, NEEDS_CAP))
-      lines.push(`  ${removed?.has(u.id) ? "- " : ""}← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`);
+      lines.push(`  ${removed?.has(u.id) ? "- " : ""}← ${u.id} (${u.label})${u.missing ? ` ×? (${u.missing})` : u.qty !== undefined ? ` ×${u.qty}` : ""}`);
     if (used.length > NEEDS_CAP) lines.push(`  … and ${used.length - NEEDS_CAP} more (${used.length} direct users)`);
     // Total arriving from the roots: one unit of each root, summed,
     // removed parts excluded in diff mode.
     const total = removed?.has(node.id) ? 0 : totalFromRoots(live, node.id);
-    lines.push(`  total from roots: ×${total}${removed?.has(node.id) ? " (removed)" : ""}`);
+    const missAbove = removed?.has(node.id) ? 0 : missingAbove(live, node.id);
+    lines.push(`  total from roots: ×${total}${missAbove ? " + ? (missing qty above; known part only)" : ""}${removed?.has(node.id) ? " (removed)" : ""}`);
   }
   } catch (e) {
     // A qty overflow is data the pane can name, not a reason to die.

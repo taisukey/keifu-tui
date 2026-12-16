@@ -17,10 +17,20 @@ export interface KeifuNode {
     };
     superseded?: boolean;
 }
+/** Why a quantity is not known yet. The family vocabulary (ohgi
+ *  docs/missing.md): the same three words everywhere. In ohgi the
+ *  missing thing is a leaf value; here the composition is by
+ *  quantity, so the missing thing is an edge's qty. */
+export type MissingReason = "unweighed" | "unpriced" | "unknown";
+export declare const MISSING_REASONS: readonly MissingReason[];
 export interface KeifuEdge {
     from: string;
     to: string;
     qty?: number;
+    /** Qty not known yet, with its reason. Never together with qty:
+     *  a blank qty is 1, qty 0 is "known to be none", missing is
+     *  "not known yet" — three different statements. */
+    missing?: MissingReason;
     label?: string;
     type?: string;
     day?: number;
@@ -107,6 +117,7 @@ export declare function whereUsed(data: KeifuData, id: string): {
     id: string;
     label: string;
     qty?: number;
+    missing?: MissingReason;
 }[];
 /** Quantity roll-up: how many of each descendant one unit of `id` needs,
  *  multiplying edge qty along every path and summing across paths. */
@@ -114,9 +125,17 @@ export declare function qtyRollup(data: KeifuData, id: string): {
     id: string;
     label: string;
     qty: number;
+    missing?: true;
 }[];
 /** How many of `part` one unit of `root` needs (0 when unreachable, 1 for itself). */
 export declare function qtyOf(data: KeifuData, root: string, part: string): number;
+/** Is the qty of `part` under `root` partial (a missing-qty edge on
+ *  some path)? qtyOf alone is the known part only. */
+export declare function qtyMissing(data: KeifuData, root: string, part: string): boolean;
+/** Missing-qty edges in the roll-up below `root` (reachable part). */
+export declare function missingInRollup(data: KeifuData, root: string): number;
+/** Missing-qty edges on paths arriving at `id` from above. */
+export declare function missingAbove(data: KeifuData, id: string): number;
 /** Total of `id` arriving from the roots (one unit of each root, summed).
  *  One upstream pass instead of a roll-up per root: f[id] = 1, then
  *  f[parent] += qty * f[child] in reverse topological order; the answer
@@ -145,6 +164,7 @@ export interface Stats {
     leaves: number;
     maxDepth: number;
     multiParent: number;
+    missingEdges: number;
 }
 export declare function stats(data: KeifuData): Stats;
 export declare function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json: boolean, width?: number, opts?: {

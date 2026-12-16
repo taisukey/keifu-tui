@@ -26,10 +26,20 @@ export interface KeifuNode {
   meta?: { role?: string; note?: string; code?: string; [key: string]: unknown };
   superseded?: boolean;
 }
+/** Why a quantity is not known yet. The family vocabulary (ohgi
+ *  docs/missing.md): the same three words everywhere. In ohgi the
+ *  missing thing is a leaf value; here the composition is by
+ *  quantity, so the missing thing is an edge's qty. */
+export type MissingReason = "unweighed" | "unpriced" | "unknown";
+export const MISSING_REASONS: readonly MissingReason[] = ["unweighed", "unpriced", "unknown"];
 export interface KeifuEdge {
   from: string;
   to: string;
   qty?: number;
+  /** Qty not known yet, with its reason. Never together with qty:
+   *  a blank qty is 1, qty 0 is "known to be none", missing is
+   *  "not known yet" — three different statements. */
+  missing?: MissingReason;
   label?: string;
   type?: string;
   day?: number;
@@ -91,7 +101,7 @@ function csr(data: KeifuData): Csr {
     const edge = data.edges[e]!;
     from[e] = indexOf.get(edge.from) ?? -1;
     to[e] = indexOf.get(edge.to) ?? -1;
-    qty[e] = edge.qty ?? 1;
+    qty[e] = edge.missing ? 0 : edge.qty ?? 1; // missing qty contributes no known amount, never 1
     if (from[e]! >= 0) adjOff[from[e]! + 1]++;
     if (to[e]! >= 0) radjOff[to[e]! + 1]++;
   }
@@ -112,7 +122,7 @@ export function label(n: KeifuNode): string {
   return `${n.label}${code}${sup}`;
 }
 export function edgeSuffix(e: KeifuEdge): string {
-  const qty = e.qty != null && e.qty !== 1 ? ` ×${e.qty}` : "";
+  const qty = e.missing ? ` ×? (${e.missing})` : e.qty != null && e.qty !== 1 ? ` ×${e.qty}` : "";
   const derive = e.type === "derive" ? " (derive)" : "";
   const lbl = e.label ? ` — ${e.label}` : "";
   return `${qty}${derive}${lbl}`;
@@ -214,7 +224,9 @@ export function listLines(data: KeifuData): FrameLine[] {
       const out = (children.get(n.id) ?? []).filter((e) => byId.has(e.to)).length;
       const into = (parents.get(n.id) ?? []).filter((e) => byId.has(e.from)).length;
       const role = n.meta?.role ? ` — ${n.meta.role}` : "";
-      lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})`, nodeId: n.id });
+      const miss = (parents.get(n.id) ?? []).find((e) => e.missing);
+      const missText = miss ? `  (qty missing: ${miss.missing})` : "";
+      lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})${missText}`, nodeId: n.id });
     }
   }
   return lines;
@@ -279,7 +291,7 @@ export function detail(data: KeifuData, node: KeifuNode): string {
   if (node.meta?.note) lines.push(`  note: ${node.meta.note}`);
   const pars = parents.get(node.id) ?? [];
   const kids = children.get(node.id) ?? [];
-  if (pars.length) lines.push(`  parents: ${pars.map((e) => name(e.from)).join(", ")}`);
+  if (pars.length) lines.push(`  parents: ${pars.map((e) => `${name(e.from)}${edgeSuffix(e)}`).join(", ")}`);
   if (kids.length) lines.push(`  children: ${kids.map((e) => `${name(e.to)}${edgeSuffix(e)}`).join(", ")}`);
   return lines.join("\n");
 }
@@ -435,21 +447,21 @@ function walk(data: KeifuData, id: string, up: boolean): QueryHit[] {
 }
 
 /** Direct parents with the edge that uses this node (where-used). */
-export function whereUsed(data: KeifuData, id: string): { id: string; label: string; qty?: number }[] {
+export function whereUsed(data: KeifuData, id: string): { id: string; label: string; qty?: number; missing?: MissingReason }[] {
   requireNode(data, id);
   const g = csr(data);
   const idx = g.indexOf.get(id)!;
-  const out: { id: string; label: string; qty?: number }[] = [];
+  const out: { id: string; label: string; qty?: number; missing?: MissingReason }[] = [];
   for (let k = g.radjOff[idx]!; k < g.radjOff[idx + 1]!; k++) {
     const e = data.edges[g.radj[k]!]!;
-    out.push({ id: e.from, label: data.nodes[g.from[g.radj[k]!]!]?.label ?? e.from, ...(e.qty !== undefined ? { qty: e.qty } : {}) });
+    out.push({ id: e.from, label: data.nodes[g.from[g.radj[k]!]!]?.label ?? e.from, ...(e.qty !== undefined ? { qty: e.qty } : {}), ...(e.missing ? { missing: e.missing } : {}) });
   }
   return out;
 }
 
 /** Quantity roll-up: how many of each descendant one unit of `id` needs,
  *  multiplying edge qty along every path and summing across paths. */
-export function qtyRollup(data: KeifuData, id: string): { id: string; label: string; qty: number }[] {
+export function qtyRollup(data: KeifuData, id: string): { id: string; label: string; qty: number; missing?: true }[] {
   requireNode(data, id);
   const g = csr(data);
   const start = g.indexOf.get(id)!;
@@ -473,6 +485,11 @@ export function qtyRollup(data: KeifuData, id: string): { id: string; label: str
   }
   const amount = new Float64Array(nn);
   amount[start] = 1;
+  // Taint: a missing-qty edge on any path from `id` makes the total
+  // partial. qty stays the known part; `missing: true` says so, and a
+  // part reachable only through missing qty still gets a row (qty 0
+  // known), instead of vanishing like a zero.
+  const tainted = new Uint8Array(nn);
   const queue = reachable.filter((v) => indeg[v] === 0);
   for (let qi = 0; qi < queue.length; qi++) {
     const v = queue[qi]!;
@@ -481,6 +498,7 @@ export function qtyRollup(data: KeifuData, id: string): { id: string; label: str
       const w = g.to[e]!;
       if (w < 0) continue;
       amount[w]! += amount[v]! * g.qty[e]!;
+      if (tainted[v] || data.edges[e]!.missing) tainted[w] = 1;
       // Overflow used to surface as ×Infinity in text and null in JSON.
       if (!Number.isFinite(amount[w]!))
         throw new Error(`qty overflow at "${data.nodes[w]!.id}": the roll-up exceeds finite numbers`);
@@ -492,11 +510,11 @@ export function qtyRollup(data: KeifuData, id: string): { id: string; label: str
   const stuck = reachable.find((v) => indeg[v]! > 0);
   if (stuck !== undefined)
     throw new Error(`qty roll-up from "${id}" hits a cycle at "${data.nodes[stuck]!.id}"; validate the data first`);
-  const out: { id: string; label: string; qty: number }[] = [];
+  const out: { id: string; label: string; qty: number; missing?: true }[] = [];
   for (const v of reachable) {
-    if (v === start || amount[v] === 0) continue;
+    if (v === start || (amount[v] === 0 && !tainted[v])) continue;
     const n = data.nodes[v]!;
-    out.push({ id: n.id, label: n.label, qty: amount[v]! });
+    out.push({ id: n.id, label: n.label, qty: amount[v]!, ...(tainted[v] ? { missing: true as const } : {}) });
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -507,6 +525,29 @@ export function qtyOf(data: KeifuData, root: string, part: string): number {
   requireNode(data, part);
   if (root === part) return 1;
   return qtyRollup(data, root).find((r) => r.id === part)?.qty ?? 0;
+}
+
+/** Is the qty of `part` under `root` partial (a missing-qty edge on
+ *  some path)? qtyOf alone is the known part only. */
+export function qtyMissing(data: KeifuData, root: string, part: string): boolean {
+  requireNode(data, root);
+  requireNode(data, part);
+  if (root === part) return false;
+  return qtyRollup(data, root).some((r) => r.id === part && r.missing);
+}
+
+/** Missing-qty edges in the roll-up below `root` (reachable part). */
+export function missingInRollup(data: KeifuData, root: string): number {
+  requireNode(data, root);
+  const below = new Set([root, ...descendants(data, root).map((h) => h.id)]);
+  return data.edges.filter((e) => e.missing && below.has(e.from) && below.has(e.to)).length;
+}
+
+/** Missing-qty edges on paths arriving at `id` from above. */
+export function missingAbove(data: KeifuData, id: string): number {
+  requireNode(data, id);
+  const above = new Set([id, ...ancestors(data, id).map((h) => h.id)]);
+  return data.edges.filter((e) => e.missing && above.has(e.from) && above.has(e.to)).length;
 }
 
 /** Total of `id` arriving from the roots (one unit of each root, summed).
@@ -680,7 +721,7 @@ export function leaves(data: KeifuData): KeifuNode[] {
   });
 }
 
-export interface Stats { nodes: number; edges: number; roots: number; leaves: number; maxDepth: number; multiParent: number }
+export interface Stats { nodes: number; edges: number; roots: number; leaves: number; maxDepth: number; multiParent: number; missingEdges: number }
 
 export function stats(data: KeifuData): Stats {
   const g = csr(data);
@@ -713,7 +754,8 @@ export function stats(data: KeifuData): Stats {
       if (--indeg[w] === 0) queue.push(w);
     }
   }
-  return { nodes: nn, edges: data.edges.length, roots: rootCount, leaves: leafCount, maxDepth, multiParent };
+  return { nodes: nn, edges: data.edges.length, roots: rootCount, leaves: leafCount, maxDepth, multiParent,
+    missingEdges: data.edges.filter((e) => e.missing).length };
 }
 
 const HUMAN_CAP = 30;
@@ -796,7 +838,7 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
       const id = args[0]!;
       const used = whereUsed(data, id);
       if (json) return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: used.length, results: used }, null, 1);
-      const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
+      const lines = used.slice(0, HUMAN_CAP).map((u) => fit(`  ← ${u.id} (${u.label})${u.missing ? ` ×? (${u.missing})` : u.qty !== undefined ? ` ×${u.qty}` : ""}`, width).trimEnd());
       if (used.length > HUMAN_CAP) lines.push(`  … and ${used.length - HUMAN_CAP} more (all with --json)`);
       return [fit(`${id} (${byId.get(id)?.label ?? id})`, width).trimEnd(), ...lines,
         `${used.length} direct user${used.length === 1 ? "" : "s"}`].join("\n");
@@ -806,23 +848,27 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
       if (opts.format === "csv") {
         // The spreadsheet mouth: every row, no human cap, RFC 4180 cells.
         const rows = opts.of !== undefined
-          ? [{ id: opts.of, label: byId.get(opts.of)?.label ?? opts.of, qty: qtyOf(data, id, opts.of) }]
+          ? [{ id: opts.of, label: byId.get(opts.of)?.label ?? opts.of, qty: qtyOf(data, id, opts.of),
+              ...(qtyMissing(data, id, opts.of) ? { missing: true as const } : {}) }]
           : qtyRollup(data, id);
-        return ["id,label,qty", ...rows.map((r) => [csvCell(r.id), csvCell(r.label), csvCell(r.qty)].join(","))].join("\n");
+        return ["id,label,qty,missing", ...rows.map((r) => [csvCell(r.id), csvCell(r.label), csvCell(r.qty), r.missing ? 1 : 0].join(","))].join("\n");
       }
       if (opts.of !== undefined) {
         const part = opts.of;
         const qty = qtyOf(data, id, part);
-        if (json) return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, of: part, qty }, null, 1);
+        const missing = qtyMissing(data, id, part);
+        if (json) return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, of: part, qty, missing }, null, 1);
         return [
           fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(),
-          fit(`  ${part} (${byId.get(part)?.label ?? part}) ×${qty}`, width).trimEnd(),
+          fit(`  ${part} (${byId.get(part)?.label ?? part}) ×${qty}${missing ? " + ? (qty missing on a path above it; known part only)" : ""}`, width).trimEnd(),
         ].join("\n");
       }
       const roll = qtyRollup(data, id);
-      if (json) return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: roll.length, results: roll }, null, 1);
-      const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}`, width).trimEnd());
+      const missingEdges = missingInRollup(data, id);
+      if (json) return JSON.stringify({ schema: SCHEMA_VERSION, query: verb, id, count: roll.length, missingEdges, results: roll }, null, 1);
+      const lines = roll.slice(0, HUMAN_CAP).map((r) => fit(`  ${r.id} (${r.label}) ×${r.qty}${r.missing ? " + ?" : ""}`, width).trimEnd());
       if (roll.length > HUMAN_CAP) lines.push(`  … and ${roll.length - HUMAN_CAP} more (all with --json)`);
+      if (missingEdges) lines.push(`missing qty on ${missingEdges} edge${missingEdges === 1 ? "" : "s"} below: ×n + ? rows are the known part only`);
       return [fit(`one ${id} (${byId.get(id)?.label ?? id}) needs:`, width).trimEnd(), ...lines].join("\n");
     }
     case "stats": {
@@ -831,6 +877,7 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
       return [
         `nodes: ${st.nodes}`, `edges: ${st.edges}`, `roots: ${st.roots}`,
         `leaves: ${st.leaves}`, `max depth: ${st.maxDepth}`, `multi-parent: ${st.multiParent}`,
+        `missing qty edges: ${st.missingEdges}`,
       ].join("\n");
     }
   }
@@ -915,7 +962,7 @@ export interface Diff {
 
 const NODE_FIELDS = ["label", "kind", "group", "day", "superseded"] as const;
 const META_FIELDS = ["code", "note", "role"] as const;
-const EDGE_FIELDS = ["qty", "label", "type", "day"] as const;
+const EDGE_FIELDS = ["qty", "missing", "label", "type", "day"] as const;
 const edgeKey = (e: KeifuEdge) => `${e.from}\0${e.to}`;
 
 export function diffData(a: KeifuData, b: KeifuData): Diff {
@@ -977,7 +1024,7 @@ export function runDiff(a: KeifuData, b: KeifuData, json: boolean, width = 100):
     if (items.length > HUMAN_CAP) lines.push(`  … and ${items.length - HUMAN_CAP} more (all with --json)`);
   };
   const nodeItem = (sign: string) => (n: KeifuNode) => `${sign} ${n.id} (${n.label})`;
-  const edgeItem = (sign: string) => (e: KeifuEdge) => `${sign} ${e.from} -> ${e.to}${e.qty !== undefined ? ` ×${e.qty}` : ""}`;
+  const edgeItem = (sign: string) => (e: KeifuEdge) => `${sign} ${e.from} -> ${e.to}${e.missing ? ` ×? (${e.missing})` : e.qty !== undefined ? ` ×${e.qty}` : ""}`;
   const fieldText = (fields: Record<string, [unknown, unknown]>) =>
     Object.entries(fields).map(([f, [o, n]]) => `${f}: ${JSON.stringify(o)} -> ${JSON.stringify(n)}`).join(", ");
   section("added nodes", d.added.nodes.map(nodeItem("+")));
@@ -1040,7 +1087,8 @@ export function mergeDiff(a: KeifuData, b: KeifuData): { data: KeifuData; marks:
   for (const c of d.changed.edges) {
     const newQty = (c.fields.qty?.[1] ?? undefined) as number | undefined;
     const oldQty = (c.fields.qty?.[0] ?? undefined) as number | undefined;
-    const note = c.fields.qty ? `×${oldQty ?? 1}→×${newQty ?? 1}` : undefined;
+    const note = c.fields.qty || c.fields.missing
+      ? `×${c.fields.missing?.[0] ? "?" : oldQty ?? 1}→×${c.fields.missing?.[1] ? "?" : newQty ?? 1}` : undefined;
     const candidates = (bByEnds.get(edgeKey(c)) ?? []).filter((e) => !claimed.has(e));
     const match = candidates.find((e) =>
       EDGE_FIELDS.every((f) => !(f in c.fields) || (e[f] ?? null) === c.fields[f]![1])) ?? candidates[0];
@@ -1078,13 +1126,13 @@ export function expandTilde(path: string): string {
 
 // ---------- CSV import: the producer side (0.11.0) ----------
 // One documented format: a header row naming columns among
-// id,label,kind,group,day,parent,qty,code,note (id required), then one
+// id,label,kind,group,day,parent,qty,missing,code,note (id required), then one
 // row per node. `parent` adds an edge parent -> id carrying `qty`
 // (and the row's `day`). A shared part repeats its row with a different
 // parent: node fields merge (later non-empty wins), edges accumulate.
 // Quoted fields (commas, quotes, newlines inside) follow RFC 4180.
 
-const CSV_COLUMNS = ["id", "label", "kind", "group", "day", "parent", "qty", "code", "note"] as const;
+const CSV_COLUMNS = ["id", "label", "kind", "group", "day", "parent", "qty", "missing", "code", "note"] as const;
 
 /** Split CSV text into records with their 1-based start lines. */
 function csvRecords(text: string): { fields: string[]; line: number }[] {
@@ -1152,6 +1200,17 @@ export function parseCsv(text: string): KeifuData {
       throw new Error(`csv line ${line}: qty needs a parent (it is the edge quantity)`);
     if (qty !== undefined && qty < 0)
       throw new Error(`csv line ${line}: qty must not be negative (got ${qty})`);
+    const missingText = col(fields, "missing");
+    let missing: MissingReason | undefined;
+    if (missingText !== "") {
+      if (!(MISSING_REASONS as readonly string[]).includes(missingText))
+        throw new Error(`csv line ${line}: missing of "${id}" is not unpriced / unweighed / unknown (got "${missingText}")`);
+      if (!parent)
+        throw new Error(`csv line ${line}: missing needs a parent (it is the edge quantity that is not known yet)`);
+      if (qty !== undefined)
+        throw new Error(`csv line ${line}: "${id}" has both qty and missing; keep one`);
+      missing = missingText as MissingReason;
+    }
     let node = nodes.get(id);
     if (!node) { node = { id, label: id }; nodes.set(id, node); }
     const labelText = col(fields, "label");
@@ -1161,7 +1220,7 @@ export function parseCsv(text: string): KeifuData {
     if (day !== undefined) node.day = day;
     const code = col(fields, "code"), note = col(fields, "note");
     if (code || note) node.meta = { ...node.meta, ...(code ? { code } : {}), ...(note ? { note } : {}) };
-    if (parent) edges.push({ from: parent, to: id, ...(qty !== undefined ? { qty } : {}), ...(day !== undefined ? { day } : {}) });
+    if (parent) edges.push({ from: parent, to: id, ...(qty !== undefined ? { qty } : {}), ...(missing ? { missing } : {}), ...(day !== undefined ? { day } : {}) });
   }
   return { grammar: GRAMMAR_VERSION, nodes: [...nodes.values()], edges };
 }
@@ -1187,6 +1246,8 @@ export function loadData(path: string): KeifuData {
         throw new Error(`nodes[${i}].${f} must be a string`);
     if (n.day !== undefined && (typeof n.day !== "number" || !Number.isFinite(n.day)))
       throw new Error(`nodes[${i}].day must be a finite number`);
+    if ((n as { missing?: unknown }).missing !== undefined)
+      throw new Error(`nodes[${i}].missing: quantity lives on the edge here; put missing on the edge into "${n.id}", not on the node`);
     if (n.superseded !== undefined && typeof n.superseded !== "boolean")
       throw new Error(`nodes[${i}].superseded must be a boolean`);
     if (n.meta !== undefined) {
@@ -1204,6 +1265,10 @@ export function loadData(path: string): KeifuData {
       throw new Error(`edges[${i}].qty must be a finite number`);
     if (e.qty !== undefined && e.qty < 0)
       throw new Error(`edges[${i}].qty must not be negative (got ${e.qty} on ${e.from} -> ${e.to})`);
+    if (e.missing !== undefined && !(MISSING_REASONS as readonly string[]).includes(e.missing))
+      throw new Error(`edges[${i}].missing of "${e.to}" is not unpriced / unweighed / unknown (got ${JSON.stringify(e.missing)} on ${e.from} -> ${e.to})`);
+    if (e.qty !== undefined && e.missing !== undefined)
+      throw new Error(`edges[${i}] ${e.from} -> ${e.to} has both qty and missing; keep one`);
     if (e.day !== undefined && (typeof e.day !== "number" || !Number.isFinite(e.day)))
       throw new Error(`edges[${i}].day must be a finite number`);
     for (const f of ["label", "type"] as const)

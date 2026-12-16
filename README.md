@@ -125,6 +125,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
 - Working example: `examples/sample-parts.json`.
 - `"grammar": 1` versions the data itself. Files without it read as grammar 1.
 - CSV works too: a `.csv` file with `id,label,parent,qty` columns (see `examples/sample-parts.csv`) opens in every mode.
+- A qty not decided yet is written as `missing` with a reason (`unweighed` / `unpriced` / `unknown`) on the edge; totals then say they are the known part only. See [docs/missing.md](docs/missing.md).
 
 ## Views
 

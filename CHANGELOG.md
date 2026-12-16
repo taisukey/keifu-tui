@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Missing quantities: an edge whose qty is not decided yet carries
+  `missing` with a family-vocabulary reason (`unweighed` /
+  `unpriced` / `unknown`), in JSON and in a CSV `missing` column.
+  Blank qty still means 1 and qty 0 still means none; qty and
+  missing together, a misspelled reason, and missing on a node are
+  refused by name. Roll-ups report the known part plus a
+  `missing` mark (human `×n + ?`), parts reachable only through
+  missing qty keep their row, `stats` counts `missingEdges`, and
+  `diff` shows qty → missing as a changed edge. See
+  docs/missing.md. Conformance fixture gains missing cases
+  (ok-missing-qty applies to keifu-tui/keifu-mcp; copies in
+  keifu/ohgi/holon pending sync).
+
 ## 0.13.0 (unreleased candidate)
 
 - `--select-out <file>`: the round-trip port. Interactive only; on

@@ -161,7 +161,7 @@ test("query: search, roots, leaves, stats", () => {
   assert.deepEqual(searchNodes(data, "ENG").map((n) => n.id), ["eng"]);
   assert.deepEqual(roots(data).map((n) => n.id), ["proj"]);
   assert.deepEqual(leaves(data).map((n) => n.id), ["clip", "gsk", "blt"]);
-  assert.deepEqual(stats(data), { nodes: 8, edges: 8, roots: 1, leaves: 3, maxDepth: 3, multiParent: 1 });
+  assert.deepEqual(stats(data), { nodes: 8, edges: 8, roots: 1, leaves: 3, maxDepth: 3, multiParent: 1, missingEdges: 0 });
 });
 
 test("query: unknown id fails with a close suggestion", () => {
@@ -631,7 +631,7 @@ test("0.10: qty --of answers one part, human and JSON, unknown ids named", () =>
   assert.match(human, /one eng \(Engine assembly\) needs:/);
   assert.match(human, /clip \(Circlip\) ×4/);
   const parsed = JSON.parse(runQuery(data, "qty", ["eng"], true, 100, { of: "clip" }));
-  assert.deepEqual(parsed, { schema: 1, query: "qty", id: "eng", of: "clip", qty: 4 });
+  assert.deepEqual(parsed, { schema: 1, query: "qty", id: "eng", of: "clip", qty: 4, missing: false });
   const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), sample, "--query", "qty", "eng", "--of", "clip"], { encoding: "utf8" });
   assert.match(out, /×4/);
 });
@@ -1307,11 +1307,11 @@ test("0.12: diff c/C jumps between changed rows, wrapping; inert outside diff", 
 
 test("0.12: qty --format csv — all rows, quoting, --of, conflicts named", () => {
   const out = runQuery(data, "qty", ["eng"], false, 100, { format: "csv" });
-  assert.equal(out.split("\n")[0], "id,label,qty");
-  assert.match(out, /^clip,Circlip,4$/m);
+  assert.equal(out.split("\n")[0], "id,label,qty,missing");
+  assert.match(out, /^clip,Circlip,4,0$/m);
   assert.equal(out.split("\n").length, 7); // header + 6 kinds, no cap
   const one = runQuery(data, "qty", ["eng"], false, 100, { format: "csv", of: "clip" });
-  assert.equal(one, "id,label,qty\nclip,Circlip,4");
+  assert.equal(one, "id,label,qty,missing\nclip,Circlip,4,0");
   const tricky = { nodes: [{ id: "r", label: "R" }, { id: "x", label: 'Wid,get "big"' }],
     edges: [{ from: "r", to: "x", qty: 2 }] };
   assert.match(runQuery(tricky, "qty", ["r"], false, 100, { format: "csv" }),
@@ -1337,10 +1337,11 @@ test("conformance: shared fixture cases accept/reject as core rules", async () =
   const { tmpdir } = await import("node:os");
   const raw = readFileSync(join(root, "examples/conformance.json"), "utf8");
   assert.equal(createHash("sha256").update(raw).digest("hex"),
-    "08c1535a278f9713d6b94b6073c09b711e86ddec5643cf818fe458fb01427d44",
+    "57c357eaadb59882c3a63bc3924f5ce1d2896ba6f9e0d37707a07e71df512d89",
     "canonical fixture changed: update copies in keifu/ohgi/holon tests/");
   const doc = JSON.parse(raw);
   for (const c of doc.cases) {
+    if (c.appliesTo && !c.appliesTo.includes("keifu-tui")) continue;
     const f = join(tmpdir(), "keifu-conformance-" + c.name + ".json");
     writeFileSync(f, JSON.stringify(c.data));
     let ok = true;
@@ -1459,4 +1460,74 @@ test("0.13.0: clearSelectOut removes stale selection; absent is fine; symlink re
   symlinkSync(f, link);
   assert.throws(() => clearSelectOut(link), /refuses a symlink/);
   assert.throws(() => checkSelectOutPath("/dev/null"), /not a plain file/);
+});
+
+// ---------- missing quantities (family vocabulary, edge qty) ----------
+import { qtyMissing, missingInRollup, missingAbove, renderTree as rt2, diffData as dd2 } from "../dist/keifu-tui.js";
+const missData = { grammar: 1,
+  nodes: [{ id: "eng", label: "Engine" }, { id: "carb", label: "Carburetor" },
+          { id: "pin", label: "Pin" }, { id: "clip", label: "Clip" }],
+  edges: [{ from: "eng", to: "carb", missing: "unpriced" },
+          { from: "eng", to: "pin", qty: 2 },
+          { from: "carb", to: "clip", qty: 4 },
+          { from: "pin", to: "clip", qty: 1 }] };
+
+test("missing: roll-up keeps the part, qty is the known part, row is marked", () => {
+  const roll = Object.fromEntries(qtyRollup(missData, "eng").map((r) => [r.id, r]));
+  assert.deepEqual(roll.carb, { id: "carb", label: "Carburetor", qty: 0, missing: true });
+  assert.deepEqual(roll.pin, { id: "pin", label: "Pin", qty: 2 });
+  assert.equal(roll.clip.qty, 2); // known path only: 2 pins x 1 clip
+  assert.equal(roll.clip.missing, true);
+  assert.equal(qtyMissing(missData, "eng", "clip"), true);
+  assert.equal(qtyMissing(missData, "eng", "pin"), false);
+  assert.equal(missingInRollup(missData, "eng"), 1);
+  assert.equal(missingAbove(missData, "clip"), 1);
+  assert.equal(stats(missData).missingEdges, 1);
+});
+
+test("missing: tree, where-used and query answers name the reason and the count", () => {
+  assert.match(rt2(missData), /Carburetor ×\? \(unpriced\)/);
+  assert.deepEqual(whereUsed(missData, "carb"), [{ id: "eng", label: "Engine", missing: "unpriced" }]);
+  const j = JSON.parse(runQuery(missData, "qty", ["eng"], true));
+  assert.equal(j.missingEdges, 1);
+  assert.equal(j.results.find((r) => r.id === "carb").missing, true);
+  const of = JSON.parse(runQuery(missData, "qty", ["eng"], true, 100, { of: "clip" }));
+  assert.deepEqual([of.qty, of.missing], [2, true]);
+  assert.match(runQuery(missData, "qty", ["eng"], false), /missing qty on 1 edge below/);
+  assert.match(runQuery(missData, "stats", [], false), /missing qty edges: 1/);
+  assert.match(runQuery(missData, "qty", ["eng"], false, 100, { format: "csv" }),
+    /id,label,qty,missing\ncarb,Carburetor,0,1/);
+});
+
+test("missing: both-written, spelling and node placement are refused by name", () => {
+  const write = (data) => { const f = join(tmpdir(), "keifu-missing-" + Math.random() + ".json");
+    writeFileSync(f, JSON.stringify(data)); return f; };
+  const base = { grammar: 1, nodes: missData.nodes };
+  assert.throws(() => loadData(write({ ...base, edges: [{ from: "eng", to: "carb", qty: 1, missing: "unknown" }] })),
+    /has both qty and missing/);
+  assert.throws(() => loadData(write({ ...base, edges: [{ from: "eng", to: "carb", missing: "unweidhed" }] })),
+    /is not unpriced \/ unweighed \/ unknown/);
+  assert.throws(() => loadData(write({ grammar: 1,
+    nodes: [{ id: "eng", label: "Engine", missing: "unknown" }], edges: [] })),
+    /put missing on the edge/);
+});
+
+test("missing: CSV column, blank is not missing, refusals carry the line", () => {
+  const d = parseCsv("id,label,parent,qty,missing\neng,Engine,,,\ncarb,Carburetor,eng,,unpriced\npin,Pin,eng,2,\n");
+  assert.deepEqual(d.edges[0], { from: "eng", to: "carb", missing: "unpriced" });
+  assert.equal(stats(d).missingEdges, 1);
+  assert.throws(() => parseCsv("id,parent,qty,missing\neng,,,\ncarb,eng,1,unknown\n"),
+    /csv line 3: "carb" has both qty and missing/);
+  assert.throws(() => parseCsv("id,parent,missing\ncarb,,unknown\n"),
+    /csv line 2: missing needs a parent/);
+  assert.throws(() => parseCsv("id,parent,missing\neng,,\ncarb,eng,soon\n"),
+    /csv line 3: missing of "carb" is not/);
+});
+
+test("missing: diff sees qty -> missing as a changed edge", () => {
+  const before = { ...missData, edges: missData.edges.map((e) =>
+    e.to === "carb" ? { from: "eng", to: "carb", qty: 1 } : e) };
+  const d = dd2(before, missData);
+  assert.equal(d.changed.edges.length, 1);
+  assert.deepEqual(d.changed.edges[0].fields.missing, [null, "unpriced"]);
 });

@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="https://img.shields.io/npm/v/@taisukey/keifu-tui" alt="npm version"></a>
-  <a href="https://github.com/taisukey/keifu-tui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/taisukey/keifu-tui" alt="License: MIT"></a>
+  <a href="https://github.com/taisukey/keifu-tui/blob/main/LICENSE"><img src="https://img.shields.io/github/license/taisukey/keifu-tui" alt="License: MIT"></a> <a href="https://deepwiki.com/taisukey/keifu-tui"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
 </p>
 <p align="center">
   <a href="https://www.npmjs.com/package/@taisukey/keifu-tui"><img src="docs/try-button.svg" alt="npx で keifu-tui をターミナルで試す"></a>
@@ -17,8 +17,6 @@
 
 <p align="center">
   <a href="README.md">English</a> · <b>日本語</b>
-
-<a href="https://deepwiki.com/taisukey/keifu-tui"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
 </p>
 
 **[keifu](https://github.com/taisukey/keifu) のターミナルの層です。**

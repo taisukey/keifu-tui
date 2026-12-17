@@ -1,0 +1,34 @@
+<!doctype html><html lang="ja"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>keifu-tui サンプル：会議台帳をターミナルで点検（架空データ）</title>
+<style>body{font-family:system-ui,sans-serif;background:#f7f7f8;color:#151516;margin:24px auto;max-width:760px;padding:0 16px;line-height:1.7}h1{font-size:20px}h2{font-size:16px;margin-top:28px}p,li{color:#333}img{max-width:100%;border:1px solid #ddd;border-radius:8px}pre{background:#151516;color:#f7f7f8;border-radius:8px;padding:12px;overflow:auto;line-height:1.5}code{font-family:ui-monospace,monospace}</style>
+<p><a href="./sample-meeting.en.html">English</a></p>
+<h1>会議台帳をターミナルで点検 ― keifu-tui サンプル（架空データ）</h1>
+<p>keifu-tui は keifu 一家のターミナルの道具です。席は点検です。</p>
+<ul>
+<li>SSH 越しに開いて、系譜をその場で確かめます。</li>
+<li>選んだノードは <code>--select-out</code> でファイルへ返せます。他の道具へ渡す往復口です。</li>
+<li>画面を運転させるのではなく、<code>--query</code> で系譜に質問できます。</li>
+</ul>
+<h2>見本の絵</h2>
+<p>架空の定例会議3件です。決定は会議をまたいで再登場します（多親）。下は会議台帳の表示と、API 利用ログの刻み（成功・失敗・無応答の間・待ち時間の棒）です。</p>
+<img src="./docs/sample-meeting.png" alt="keifu-tui で会議台帳を表示した画面と、API 利用ログの刻みのテキスト表示">
+<h2>開き方</h2>
+<pre>curl -O https://raw.githubusercontent.com/taisukey/keifu-tui/main/examples/sample-meeting.json
+npx @taisukey/keifu-tui sample-meeting.json</pre>
+<ul>
+<li><code>j</code> / <code>k</code> で移動、<code>/</code> で検索、Enter でそのノードを根にします。</li>
+<li><code>[</code> / <code>]</code> で詳細・needs・used-by を切り替えます。</li>
+<li>選んで <code>q</code> で終えると、<code>--select-out selected.json</code> を付けた場合に選択がファイルへ返ります。</li>
+</ul>
+<h2>質問の例</h2>
+<pre>npx @taisukey/keifu-tui sample-meeting.json --query path m1 d-price2
+npx @taisukey/keifu-tui sample-meeting.json --query where-used d-price</pre>
+<p>データは全部架空です。会議も人物も実在しません。</p>
+<h2>同じデータを、他の道具で</h2>
+<ul>
+<li><a href="https://taisukey.github.io/holon/sample-meeting.html">holon サンプル：会議を潜る</a> ― 潜って調べる席です。</li>
+<li><a href="https://taisukey.github.io/ohgi/">ohgi</a> ― 全体をひと目で見渡す席です。</li>
+<li><a href="https://github.com/taisukey/keifu-tui">keifu-tui（GitHub）</a></li>
+</ul>
+</html>

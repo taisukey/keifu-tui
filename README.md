@@ -18,8 +18,7 @@
 <p align="center">
   <b>English</b> · <a href="README.ja.md">日本語</a>
 
-- DeepWiki (AI-generated overview): https://deepwiki.com/taisukey/keifu-tui
-[![Ask DeepWiki](https://devin.ai/assets/askdeepwiki.png)](https://deepwiki.com/taisukey/keifu-tui)
+<a href="https://deepwiki.com/taisukey/keifu-tui"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
 </p>
 
 **The terminal layer for [keifu](https://github.com/taisukey/keifu).**

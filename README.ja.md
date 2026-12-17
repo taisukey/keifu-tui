@@ -18,8 +18,7 @@
 <p align="center">
   <a href="README.md">English</a> · <b>日本語</b>
 
-- DeepWiki（AI生成の概要）：https://deepwiki.com/taisukey/keifu-tui
-[![Ask DeepWiki](https://devin.ai/assets/askdeepwiki.png)](https://deepwiki.com/taisukey/keifu-tui)
+<a href="https://deepwiki.com/taisukey/keifu-tui"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
 </p>
 
 **[keifu](https://github.com/taisukey/keifu) のターミナルの層です。**

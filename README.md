@@ -17,6 +17,8 @@
 
 <p align="center">
   <b>English</b> · <a href="README.ja.md">日本語</a>
+
+- DeepWiki (AI-generated overview): https://deepwiki.com/taisukey/keifu-tui
 </p>
 
 **The terminal layer for [keifu](https://github.com/taisukey/keifu).**

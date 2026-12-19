@@ -200,6 +200,7 @@ npm run build
 - [keifu-3d](https://github.com/taisukey/keifu-3d) — 3D、眺めるため
 - keifu-tui — ターミナル、シェルから確認するため（この repo）
 - [keifu-mcp](https://github.com/taisukey/keifu-mcp) — MCP、エージェントが系譜へ質問するため
+- [keifu-quicklook](https://github.com/taisukey/keifu-quicklook) — Finder の Quick Look、ひと目で見るため
 - [herdr-keifu](https://github.com/taisukey/herdr-keifu) — herdr プラグイン、ペインでセッションの系譜を見る（[マーケットプレイス](https://herdr.dev/tui/plugins/)）
 - [ohgi](https://github.com/taisukey/ohgi) — 同じ木のサンバースト／icicle 表示
 - [holon](https://github.com/taisukey/holon) — どの部分も全体になれる木の探索

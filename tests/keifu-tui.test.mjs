@@ -1531,3 +1531,13 @@ test("missing: diff sees qty -> missing as a changed edge", () => {
   assert.equal(d.changed.edges.length, 1);
   assert.deepEqual(d.changed.edges[0].fields.missing, [null, "unpriced"]);
 });
+
+// ---------- meeting-ledger sample ----------
+test("meeting-ledger sample loads clean and keeps the cross-meeting decision path", () => {
+  const d = loadData(join(root, "examples/sample-meeting.json"));
+  assert.deepEqual(validate(d), []);
+  assert.equal(d.nodes.length, 11);
+  assert.equal(d.edges.length, 10);
+  assert.deepEqual(findPath(d, "m1", "d-price2").path,
+    ["m1", "m1-a2", "d-price", "d-price2"]);
+});

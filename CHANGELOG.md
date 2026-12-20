@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The meeting-ledger sample graduates to a bundled example:
+  `examples/sample-meeting.json` now ships in the npm package and
+  is listed with the working examples in the README. The Pages
+  sample page is unchanged.
+
 ## 0.14.0 (2026-12-16)
 
 - Missing quantities: an edge whose qty is not decided yet carries

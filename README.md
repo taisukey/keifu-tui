@@ -122,7 +122,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
 }
 ```
 
-- Working example: `examples/sample-parts.json`.
+- Working examples: `examples/sample-parts.json`, and a meeting ledger in `examples/sample-meeting.json` (fictional data).
 - Meeting-ledger sample page (fictional data): https://taisukey.github.io/keifu-tui/sample-meeting.en.html
 - `"grammar": 1` versions the data itself. Files without it read as grammar 1.
 - CSV works too: a `.csv` file with `id,label,parent,qty` columns (see `examples/sample-parts.csv`) opens in every mode.

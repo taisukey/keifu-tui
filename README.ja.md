@@ -121,7 +121,7 @@ TUI を組み込む側（herdr のペインやエージェント）への往復�
 }
 ```
 
-- 動くサンプルは `examples/sample-parts.json` に入っています。
+- 動くサンプルは `examples/sample-parts.json`、会議台帳のサンプルは `examples/sample-meeting.json`（架空データ）に入っています。
 - 会議台帳の見本ページ（架空データ）：https://taisukey.github.io/keifu-tui/sample-meeting.html
 - `"grammar": 1` はデータ自体の版です。無いファイルは grammar 1 として読みます。
 - CSV も開けます。`id,label,parent,qty` の列を持つ `.csv`（`examples/sample-parts.csv` 参照）は全モードで使えます。

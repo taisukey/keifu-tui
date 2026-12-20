@@ -205,8 +205,8 @@ One grammar, a renderer for each role:
 - [herdr-keifu](https://github.com/taisukey/herdr-keifu) — herdr plugin, session lineage in a pane ([marketplace](https://herdr.dev/tui/plugins/))
 - [ohgi](https://github.com/taisukey/ohgi) — sunburst / icicle views of the same trees
 - [holon](https://github.com/taisukey/holon) — tree exploration where every part can become the whole
+- [chatmap](https://github.com/taisukey/chatmap) — a skill that maps chat threads
 
-One grammar. Many small tools. The data passes between them unchanged.
 
 ## License
 

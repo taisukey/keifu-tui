@@ -204,8 +204,8 @@ npm run build
 - [herdr-keifu](https://github.com/taisukey/herdr-keifu) — herdr プラグイン、ペインでセッションの系譜を見る（[マーケットプレイス](https://herdr.dev/tui/plugins/)）
 - [ohgi](https://github.com/taisukey/ohgi) — 同じ木のサンバースト／icicle 表示
 - [holon](https://github.com/taisukey/holon) — どの部分も全体になれる木の探索
+- [chatmap](https://github.com/taisukey/chatmap) — チャットのスレッドを地図にするスキル
 
-文法は1つ。道具は小さく、それぞれ1つの仕事。データはそのまま渡ります。
 
 ## ライセンス
 

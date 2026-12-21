@@ -206,6 +206,7 @@ One grammar, a renderer for each role:
 - [ohgi](https://github.com/taisukey/ohgi) — sunburst / icicle views of the same trees
 - [holon](https://github.com/taisukey/holon) — tree exploration where every part can become the whole
 - [chatmap](https://github.com/taisukey/chatmap) — a skill that maps chat threads
+- The grammar itself: [keifu grammar 1](https://taisukey.github.io/keifu/grammar.md) — the spec in words, with the JSON Schema and the conformance guide.
 
 
 ## License

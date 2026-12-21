@@ -1,0 +1,531 @@
+{
+ "cases": [
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "grammar": {
+     "edges": [
+      {
+       "day": 0,
+       "from": "root",
+       "qty": 1,
+       "to": "asm"
+      },
+      {
+       "day": 1,
+       "from": "asm",
+       "qty": 2,
+       "to": "gear"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "g",
+       "id": "root",
+       "kind": "root",
+       "label": "Root",
+       "meta": {
+        "code": "RT"
+       }
+      },
+      {
+       "day": 0,
+       "group": "g",
+       "id": "asm",
+       "kind": "assembly",
+       "label": "Assembly",
+       "meta": {
+        "code": "ASM"
+       }
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "gear",
+       "kind": "part",
+       "label": "Gear",
+       "meta": {
+        "code": "GR-1"
+       }
+      }
+     ]
+    },
+    "result": "accept"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,code,note\nroot,Root,root,g,0,,,RT,\nasm,Assembly,assembly,g,0,root,1,ASM,\ngear,Gear,part,g,1,asm,2,GR-1,\n"
+   },
+   "name": "ok-basic"
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "grammar": {
+     "edges": [
+      {
+       "day": 1,
+       "from": "root",
+       "missing": "unpriced",
+       "to": "carb"
+      },
+      {
+       "day": 1,
+       "from": "root",
+       "qty": 2,
+       "to": "gear"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "g",
+       "id": "root",
+       "kind": "root",
+       "label": "Root"
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "carb",
+       "kind": "part",
+       "label": "Carburetor",
+       "meta": {
+        "code": "CRB"
+       }
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "gear",
+       "kind": "part",
+       "label": "Gear",
+       "meta": {
+        "code": "GR-1"
+       }
+      }
+     ]
+    },
+    "result": "accept"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,missing,code,note\nroot,Root,root,g,0,,,,,\ncarb,Carburetor,part,g,1,root,,unpriced,CRB,\ngear,Gear,part,g,1,root,2,,GR-1,\n"
+   },
+   "name": "ok-missing-qty",
+   "roundTrip": {
+    "expectLines": [
+     "id,label,qty,missing",
+     "carb,Carburetor,0,1",
+     "gear,Gear,2,0"
+    ],
+    "kind": "qty-csv",
+    "root": "root"
+   }
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "grammar": {
+     "edges": [
+      {
+       "day": 1,
+       "from": "eng",
+       "qty": 1,
+       "to": "pst"
+      },
+      {
+       "day": 1,
+       "from": "eng",
+       "qty": 1,
+       "to": "crk"
+      },
+      {
+       "day": 2,
+       "from": "pst",
+       "qty": 2,
+       "to": "clip"
+      },
+      {
+       "from": "crk",
+       "qty": 2,
+       "to": "clip"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "proto",
+       "id": "eng",
+       "kind": "assembly",
+       "label": "Engine",
+       "meta": {
+        "code": "ENG"
+       }
+      },
+      {
+       "day": 1,
+       "group": "proto",
+       "id": "pst",
+       "kind": "part",
+       "label": "Piston",
+       "meta": {
+        "code": "PST"
+       }
+      },
+      {
+       "day": 1,
+       "group": "proto",
+       "id": "crk",
+       "kind": "assembly",
+       "label": "Crank",
+       "meta": {
+        "code": "CRK"
+       }
+      },
+      {
+       "day": 2,
+       "group": "verify",
+       "id": "clip",
+       "kind": "part",
+       "label": "Circlip",
+       "meta": {
+        "code": "CLIP"
+       }
+      }
+     ]
+    },
+    "result": "accept"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,code,note\neng,Engine,assembly,proto,0,,,ENG,\npst,Piston,part,proto,1,eng,1,PST,\ncrk,Crank,assembly,proto,1,eng,1,CRK,\nclip,Circlip,part,verify,2,pst,2,CLIP,\nclip,,,,,crk,2,,\n"
+   },
+   "name": "ok-shared-part",
+   "note": "Edge day comes from the row's day cell. The continuation row for the second parent leaves day blank, so that edge carries no day (the node's own day stays 2). Fixture records the converter's actual behaviour.",
+   "roundTrip": {
+    "expectLines": [
+     "id,label,qty,missing",
+     "clip,Circlip,4,0",
+     "crk,Crank,1,0",
+     "pst,Piston,1,0"
+    ],
+    "kind": "qty-csv",
+    "root": "eng"
+   }
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "errorIncludes": "qty needs a parent",
+    "result": "reject"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,code,note\nsolo,Solo,part,g,0,,3,,\n"
+   },
+   "name": "reject-qty-without-parent"
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "errorIncludes": "has both qty and missing",
+    "result": "reject"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,missing,code,note\nroot,Root,root,g,0,,,,,\ncarb,Carburetor,part,g,1,root,2,unpriced,CRB,\n"
+   },
+   "name": "reject-qty-and-missing"
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "errorIncludes": "unknown column \"price\"",
+    "result": "reject"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,price\nroot,Root,100\n"
+   },
+   "name": "reject-unknown-column"
+  },
+  {
+   "converter": "keifu-tui/parseCsv",
+   "direction": "csv->grammar",
+   "expect": {
+    "errorIncludes": "is not unpriced / unweighed / unknown",
+    "result": "reject"
+   },
+   "input": {
+    "format": "csv",
+    "text": "id,label,kind,group,day,parent,qty,missing,code,note\nroot,Root,root,g,0,,,,,\ncarb,Carburetor,part,g,1,root,,later,CRB,\n"
+   },
+   "name": "reject-bad-missing-word"
+  },
+  {
+   "converter": "keifu-tui/toCsv",
+   "direction": "grammar->csv->grammar",
+   "expect": {
+    "dropped": [],
+    "result": "accept"
+   },
+   "input": {
+    "format": "grammar",
+    "grammar": {
+     "edges": [
+      {
+       "day": 0,
+       "from": "root",
+       "qty": 1,
+       "to": "asm"
+      },
+      {
+       "day": 1,
+       "from": "asm",
+       "qty": 2,
+       "to": "gear"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "g",
+       "id": "root",
+       "kind": "root",
+       "label": "Root",
+       "meta": {
+        "code": "RT"
+       }
+      },
+      {
+       "day": 0,
+       "group": "g",
+       "id": "asm",
+       "kind": "assembly",
+       "label": "Assembly",
+       "meta": {
+        "code": "ASM"
+       }
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "gear",
+       "kind": "part",
+       "label": "Gear",
+       "meta": {
+        "code": "GR-1"
+       }
+      }
+     ]
+    }
+   },
+   "name": "roundtrip-basic",
+   "note": "toCsv writes the grammar back to the CSV columns parseCsv reads; reading it back keeps the grammar unchanged and drops nothing."
+  },
+  {
+   "converter": "keifu-tui/toCsv",
+   "direction": "grammar->csv->grammar",
+   "expect": {
+    "dropped": [],
+    "result": "accept"
+   },
+   "input": {
+    "format": "grammar",
+    "grammar": {
+     "edges": [
+      {
+       "day": 1,
+       "from": "root",
+       "missing": "unpriced",
+       "to": "carb"
+      },
+      {
+       "day": 1,
+       "from": "root",
+       "qty": 0,
+       "to": "gear"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "g",
+       "id": "root",
+       "kind": "root",
+       "label": "Root"
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "carb",
+       "kind": "part",
+       "label": "Carburetor",
+       "meta": {
+        "code": "CRB"
+       }
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "gear",
+       "kind": "part",
+       "label": "Gear",
+       "meta": {
+        "code": "GR-1"
+       }
+      }
+     ]
+    }
+   },
+   "name": "roundtrip-missing-and-zero",
+   "note": "The three states of a quantity survive the round trip: missing stays missing, qty 0 stays 0."
+  },
+  {
+   "converter": "keifu-tui/toCsv",
+   "direction": "grammar->csv->grammar",
+   "expect": {
+    "dropped": [],
+    "result": "accept"
+   },
+   "input": {
+    "format": "grammar",
+    "grammar": {
+     "edges": [
+      {
+       "day": 1,
+       "from": "eng",
+       "qty": 1,
+       "to": "pst"
+      },
+      {
+       "day": 1,
+       "from": "eng",
+       "qty": 1,
+       "to": "crk"
+      },
+      {
+       "day": 2,
+       "from": "pst",
+       "qty": 2,
+       "to": "clip"
+      },
+      {
+       "from": "crk",
+       "qty": 2,
+       "to": "clip"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "proto",
+       "id": "eng",
+       "kind": "assembly",
+       "label": "Engine",
+       "meta": {
+        "code": "ENG"
+       }
+      },
+      {
+       "day": 1,
+       "group": "proto",
+       "id": "pst",
+       "kind": "part",
+       "label": "Piston",
+       "meta": {
+        "code": "PST"
+       }
+      },
+      {
+       "day": 1,
+       "group": "proto",
+       "id": "crk",
+       "kind": "assembly",
+       "label": "Crank",
+       "meta": {
+        "code": "CRK"
+       }
+      },
+      {
+       "day": 2,
+       "group": "verify",
+       "id": "clip",
+       "kind": "part",
+       "label": "Circlip",
+       "meta": {
+        "code": "CLIP"
+       }
+      }
+     ]
+    }
+   },
+   "name": "roundtrip-shared-part",
+   "note": "A shared part with two parents: the row carrying the node's own day goes last, the continuation edge keeps no day — the same shape parseCsv produced."
+  },
+  {
+   "converter": "keifu-tui/toCsv",
+   "direction": "grammar->csv->grammar",
+   "expect": {
+    "dropped": [],
+    "result": "accept"
+   },
+   "input": {
+    "format": "grammar",
+    "grammar": {
+     "edges": [
+      {
+       "day": 1,
+       "from": "root",
+       "qty": 2,
+       "to": "a"
+      }
+     ],
+     "grammar": 1,
+     "nodes": [
+      {
+       "day": 0,
+       "group": "g",
+       "id": "root",
+       "kind": "root",
+       "label": "Root, \"top\"",
+       "meta": {
+        "code": "R",
+        "note": "line1\nline2"
+       }
+      },
+      {
+       "day": 1,
+       "group": "g",
+       "id": "a",
+       "kind": "part",
+       "label": "Part A",
+       "meta": {
+        "code": "A"
+       }
+      }
+     ]
+    }
+   },
+   "name": "roundtrip-quoted-text",
+   "note": "Commas, quotes and newlines inside fields are quoted on write and read back unchanged."
+  }
+ ],
+ "fullRoundTrip": "supported: keifu-tui's toCsv writes grammar back to the same CSV columns parseCsv reads. Cases named roundtrip-* pin grammar -> CSV -> grammar equality and an empty dropped list. What the columns cannot carry is named in toCsv's dropped list (see the converter contract).",
+ "note": "Converter pair fixture for the keifu family (B5). Each case pairs an input with the grammar or named error the converter must produce. Canonical home: keifu-tui examples/converter-pairs.json (this file); it runs as part of keifu-tui's test suite. The prototype runner in ~/muse-work/keifu-converter-pairs/ runs the same file against the M1 canonical core.",
+ "pairs": 1
+}

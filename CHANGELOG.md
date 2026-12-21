@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- CSV export: `toCsv` in the core is `parseCsv`'s inverse.
+  Grammar data goes back to the same CSV columns, so a file
+  that came in as CSV can be worked on and written back out
+  as CSV. What the columns cannot carry (events, dates, edge
+  label / type, meta keys other than code / note, superseded)
+  is named in the returned `dropped` list, never silently
+  lost. Round-trip equality (CSV -> grammar -> CSV ->
+  grammar) is pinned by tests and by the converter pair
+  fixture (examples/converter-pairs.json).
+
 - The meeting-ledger sample graduates to a bundled example:
   `examples/sample-meeting.json` now ships in the npm package and
   is listed with the working examples in the README. The Pages

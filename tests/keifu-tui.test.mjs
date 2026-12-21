@@ -897,7 +897,7 @@ test("0.10.1: SCHEMA_VERSION is exported and matches the JSON answers", () => {
 
 // ---------- 0.11.0: real core split, grammar version, CSV import ----------
 
-import { parseCsv, GRAMMAR_VERSION } from "../dist/keifu-tui.js";
+import { parseCsv, toCsv, GRAMMAR_VERSION } from "../dist/keifu-tui.js";
 import * as core from "../dist/keifu-core.js";
 
 test("0.11.0: ./core is a real boundary — no ANSI, no readline, no stdout", () => {
@@ -968,6 +968,108 @@ test("0.11.0: CSV errors name the line", () => {
   assert.throws(() => parseCsv('id,label\na,"unterminated'), /csv line 2: unterminated quoted field/);
   assert.throws(() => parseCsv("id,label\na,A,extra"), /csv line 2: 3 fields for 2 columns/);
   assert.throws(() => parseCsv(""), /csv line 1: empty file/);
+});
+
+// ---------- CSV export: toCsv, parseCsv's inverse ----------
+
+const canonCsv = (d) => JSON.stringify({
+  grammar: d.grammar,
+  nodes: d.nodes.map((n) => {
+    const o = { id: n.id, label: n.label };
+    if (n.kind !== undefined) o.kind = n.kind;
+    if (n.group !== undefined) o.group = n.group;
+    if (n.day !== undefined) o.day = n.day;
+    if (n.meta !== undefined && Object.keys(n.meta).length)
+      o.meta = Object.fromEntries(Object.entries(n.meta).sort(([a], [b]) => (a < b ? -1 : 1)));
+    return o;
+  }).sort((a, b) => (a.id < b.id ? -1 : 1)),
+  edges: d.edges.map((e) => {
+    const o = { from: e.from, to: e.to };
+    if (e.qty !== undefined) o.qty = e.qty;
+    if (e.missing !== undefined) o.missing = e.missing;
+    if (e.day !== undefined) o.day = e.day;
+    return o;
+  }).sort((a, b) => {
+    const k = (e) => [e.from, e.to, e.qty ?? "", e.missing ?? "", e.day ?? ""].join(" ");
+    return k(a) < k(b) ? -1 : 1;
+  }),
+});
+
+test("CSV export: CSV -> grammar -> CSV -> grammar keeps the grammar", () => {
+  const before = loadData(join(root, "examples/sample-parts.csv"));
+  const { csv, dropped } = toCsv(before);
+  assert.deepEqual(dropped, []);
+  assert.equal(csv.split("\n")[0], "id,label,kind,group,day,parent,qty,missing,code,note");
+  assert.equal(canonCsv(parseCsv(csv)), canonCsv(before));
+});
+
+test("CSV export: round trip from JSON data (missing, qty 0, quotes, a node day apart from its edge days)", () => {
+  const d = { grammar: 1,
+    nodes: [
+      { id: "root", label: 'Root, "top"', kind: "root", group: "g", day: 0, meta: { code: "R", note: "line1\nline2" } },
+      { id: "a", label: "Part A", kind: "part", group: "g", day: 3, meta: { code: "A" } },
+      { id: "b", label: "Part B", kind: "part", group: "g" },
+    ],
+    edges: [
+      { from: "root", to: "a", qty: 0, day: 1 },
+      { from: "root", to: "b", missing: "unpriced" },
+    ] };
+  const { csv, dropped } = toCsv(d);
+  assert.deepEqual(dropped, []);
+  assert.equal(canonCsv(parseCsv(csv)), canonCsv(d));
+});
+
+test("CSV export: what CSV cannot carry is named in dropped, never silently lost", () => {
+  const d = { grammar: 1,
+    nodes: [
+      { id: "root", label: "Root", day: 0, meta: { code: "R", role: "the root" } },
+      { id: "old", label: "Old part", superseded: true },
+    ],
+    edges: [{ from: "root", to: "old", qty: 1, label: "uses", type: "derive" }],
+    events: [{ day: 0, text: "start" }, { day: 1, text: "review" }],
+    dates: ["2026-01-01"] };
+  const { csv, dropped } = toCsv(d);
+  const named = dropped.join("\n");
+  assert.match(named, /events \(2\)/);
+  assert.match(named, /dates \(1\)/);
+  assert.match(named, /meta\.role is not carried by CSV/);
+  assert.match(named, /superseded is not carried by CSV/);
+  assert.match(named, /edge root -> old: label is not carried by CSV/);
+  assert.match(named, /edge root -> old: type is not carried by CSV/);
+  const back = parseCsv(csv); // the carried part still parses and matches
+  assert.equal(back.nodes.length, 2);
+  assert.equal(back.edges[0].qty, 1);
+  assert.deepEqual(validate(back), []);
+});
+
+test("CSV export: the shipped JSON sample keeps its qty answers through CSV", () => {
+  const { csv, dropped } = toCsv(data);
+  const back = parseCsv(csv);
+  assert.deepEqual(validate(back), []);
+  assert.equal(qtyOf(back, "eng", "clip"), 4);
+  assert.equal(qtyOf(back, "eng", "blt"), qtyOf(data, "eng", "blt"));
+  // The sample's meta.role / meta.phase, dates and events stay
+  // behind — named in dropped, not silently lost.
+  assert.match(dropped.join("\n"), /meta\.role is not carried by CSV/);
+  assert.match(dropped.join("\n"), /events \(3\)/);
+});
+
+test("converter pairs fixture: examples/converter-pairs.json passes against the core", () => {
+  const fixture = JSON.parse(readFileSync(join(root, "examples/converter-pairs.json"), "utf8"));
+  assert.ok(fixture.cases.length >= 11, "pairs cover both directions");
+  for (const c of fixture.cases) {
+    if (c.direction === "grammar->csv->grammar") {
+      const out = toCsv(c.input.grammar);
+      assert.deepEqual(out.dropped, c.expect.dropped ?? [], c.name);
+      assert.equal(canonCsv(parseCsv(out.csv)), canonCsv(c.input.grammar), c.name);
+    } else if (c.expect.result === "reject") {
+      let message = "";
+      try { parseCsv(c.input.text); } catch (e) { message = String(e.message); }
+      assert.ok(message.includes(c.expect.errorIncludes), `${c.name}: ${message}`);
+    } else {
+      assert.equal(canonCsv(parseCsv(c.input.text)), canonCsv(c.expect.grammar), c.name);
+    }
+  }
 });
 
 // ---- 検品10ループ (2026-12-15) ----

@@ -1270,6 +1270,103 @@ export function parseCsv(text: string): KeifuData {
   return { grammar: GRAMMAR_VERSION, nodes: [...nodes.values()], edges };
 }
 
+// ---------- CSV export: parseCsv's inverse ----------
+// One row per node, plus one row per extra parent edge, in the same
+// columns parseCsv reads, so CSV -> grammar -> CSV -> grammar keeps
+// the grammar unchanged. A row's `day` lands on both the node and
+// the edge the row carries (that is how parseCsv reads it), so a
+// node's rows are ordered to put the node's own day last where an
+// edge carries it, and a parentless row is added when no edge does.
+// What the columns cannot carry is named in `dropped`, never
+// silently lost.
+
+export interface CsvExport { csv: string; dropped: string[] }
+
+/** Write grammar data back to keifu CSV (the columns parseCsv
+ *  reads). Returns the CSV text and `dropped`: the names of
+ *  everything the columns could not carry. */
+export function toCsv(data: KeifuData): CsvExport {
+  const dropped: string[] = [];
+  if (data.grammar !== undefined && data.grammar !== GRAMMAR_VERSION)
+    dropped.push(`grammar ${data.grammar}: CSV carries grammar ${GRAMMAR_VERSION}, so the number itself is not written`);
+  if (data.events?.length) dropped.push(`events (${data.events.length}): no CSV column carries events`);
+  if (data.dates?.length) dropped.push(`dates (${data.dates.length}): no CSV column carries dates`);
+
+  const byId = new Map(data.nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, KeifuEdge[]>();
+  for (const e of data.edges) {
+    if (e.label !== undefined) dropped.push(`edge ${e.from} -> ${e.to}: label is not carried by CSV`);
+    if (e.type !== undefined) dropped.push(`edge ${e.from} -> ${e.to}: type is not carried by CSV`);
+    const list = incoming.get(e.to);
+    if (list) list.push(e); else incoming.set(e.to, [e]);
+  }
+  // Ids an edge names but `nodes` does not carry get a stub row, so
+  // the CSV still parses; the stub is named here, not hidden.
+  const stubIds: string[] = [];
+  for (const e of data.edges)
+    for (const id of [e.from, e.to])
+      if (!byId.has(id) && !stubIds.includes(id)) {
+        stubIds.push(id);
+        dropped.push(`"${id}": named by an edge but not a node; a stub row is written so the CSV still parses`);
+      }
+
+  const rows: string[][] = [];
+  const writeNode = (node: KeifuNode): void => {
+    if (node.superseded) dropped.push(`node "${node.id}": superseded is not carried by CSV`);
+    if (!node.label) dropped.push(`node "${node.id}": label is empty; CSV reads an empty label back as the id`);
+    const meta = node.meta ?? {};
+    for (const k of Object.keys(meta))
+      if (k !== "code" && k !== "note") dropped.push(`node "${node.id}": meta.${k} is not carried by CSV`);
+    const fields: Record<string, string> = {
+      label: node.label ?? node.id,
+      kind: node.kind ?? "",
+      group: node.group ?? "",
+      code: typeof meta.code === "string" ? meta.code : "",
+      note: typeof meta.note === "string" ? meta.note : "",
+    };
+    for (const [name, v] of Object.entries(fields))
+      if (v !== "" && v !== v.trim())
+        dropped.push(`node "${node.id}": ${name} has surrounding spaces, which CSV trims on read`);
+    const edgesIn = incoming.get(node.id) ?? [];
+    const nodeDay = node.day;
+    // Rows carrying a different day first, a row carrying the node's
+    // own day last: parseCsv lets the last day win for the node,
+    // while each row's day stays on its own edge.
+    const ordered = nodeDay === undefined ? edgesIn
+      : [...edgesIn.filter((e) => e.day !== nodeDay), ...edgesIn.filter((e) => e.day === nodeDay)];
+    const nodeRowNeeded = nodeDay !== undefined && !edgesIn.some((e) => e.day === nodeDay);
+    if (nodeDay === undefined)
+      for (const e of edgesIn)
+        if (e.day !== undefined)
+          dropped.push(`edge ${e.from} -> ${e.to}: day ${e.day} also lands on node "${node.id}" in CSV (one day column per row)`);
+    let first = true;
+    const emit = (e?: KeifuEdge, day?: number): void => {
+      const row = new Array<string>(CSV_COLUMNS.length).fill("");
+      row[0] = node.id;
+      if (first) {
+        row[1] = fields.label!; row[2] = fields.kind!; row[3] = fields.group!;
+        row[8] = fields.code!; row[9] = fields.note!;
+        first = false;
+      }
+      if (day !== undefined) row[4] = String(day);
+      if (e) {
+        row[5] = e.from;
+        if (e.qty !== undefined) row[6] = String(e.qty);
+        if (e.missing !== undefined) row[7] = e.missing;
+      }
+      rows.push(row);
+    };
+    if (!ordered.length && !nodeRowNeeded) emit(undefined, nodeDay);
+    for (const e of ordered) emit(e, e.day);
+    if (nodeRowNeeded) emit(undefined, nodeDay);
+  };
+  for (const n of data.nodes) writeNode(n);
+  for (const id of stubIds) writeNode({ id, label: id });
+
+  const lines = [CSV_COLUMNS.join(","), ...rows.map((r) => r.map(csvCell).join(","))];
+  return { csv: lines.join("\n") + "\n", dropped };
+}
+
 export function loadData(path: string): KeifuData {
   const text = readFileSync(path === "-" ? 0 : expandTilde(path), "utf8");
   // .csv by name; stdin (or an unnamed pipe) is sniffed: "{" is JSON,

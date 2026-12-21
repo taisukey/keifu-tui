@@ -227,4 +227,12 @@ export declare function expandTilde(path: string): string;
 /** Parse keifu CSV (see format above) into grammar data. Throws with
  *  the line number on malformed rows; nothing is silently repaired. */
 export declare function parseCsv(text: string): KeifuData;
+export interface CsvExport {
+    csv: string;
+    dropped: string[];
+}
+/** Write grammar data back to keifu CSV (the columns parseCsv
+ *  reads). Returns the CSV text and `dropped`: the names of
+ *  everything the columns could not carry. */
+export declare function toCsv(data: KeifuData): CsvExport;
 export declare function loadData(path: string): KeifuData;

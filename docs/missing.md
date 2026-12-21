@@ -3,6 +3,11 @@
 A part whose quantity is not decided yet should not vanish like a
 zero, and should not pretend to be one. It says why.
 
+The grammar as a whole — the shape, quantities, days, and what
+validation refuses — is specified in one place:
+[keifu grammar 1](https://taisukey.github.io/keifu/grammar.md).
+This page is the missing-quantity part of it.
+
 ## The words
 
 The family vocabulary is three words, the same as ohgi

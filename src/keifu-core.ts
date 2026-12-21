@@ -154,6 +154,16 @@ export const edgeMarkKey = (from: string, to: string, qty?: number, occurrence =
 
 const PREFIX_CAP = 40;
 
+/** True when a string's display width disagrees with its code-point
+ *  count (wide or zero-width characters present). Column padding keys
+ *  off this: a narrow-only sibling group renders exactly as it always
+ *  has, byte for byte. */
+function hasWideChars(s: string): boolean { return strWidth(s) !== [...s].length; }
+function padToDisplayWidth(s: string, w: number): string {
+  const d = w - strWidth(s);
+  return d > 0 ? s + " ".repeat(d) : s;
+}
+
 export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] {
   const { byId, children, parents } = index(data);
   const nextEdges = (id: string) => (opts.reverse ? parents.get(id) : children.get(id)) ?? [];
@@ -167,12 +177,21 @@ export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] 
         ? !(children.get(n.id) ?? []).some((e) => byId.has(e.to))
         : !(parents.get(n.id) ?? []).some((e) => byId.has(e.from)));
   const out: FrameLine[] = [];
+  // Parts of each row, kept beside `out` so the annotation column can be
+  // aligned per sibling group once the walk is done. `seg` is mark +
+  // label; `tail` is the edge annotation (×qty, (derive), ↩/▸ notes).
+  type RowPart = { group: string; head: string; seg: string; tail: string };
+  const parts: (RowPart | null)[] = [];
+  const pushRow = (group: string, head: string, mark: string, name: string, tail: string, nodeId: string, depth: number, st?: DiffStatus) => {
+    out.push({ text: `${head}${mark}${name}${tail}`, nodeId, depth, ...(st ? { status: st } : {}) });
+    parts.push({ group, head, seg: `${mark}${name}`, tail });
+  };
   const expanded = new Set<string>();
   const edgeSeen = new Map<string, number>();
-  type Item = { node: KeifuNode; prefix: string; isLast: boolean; isRoot: boolean; suffix: string; depth: number; edgeMark?: EdgeMark };
-  const stack: Item[] = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0 })).reverse();
+  type Item = { node: KeifuNode; prefix: string; isLast: boolean; isRoot: boolean; suffix: string; depth: number; group: string; edgeMark?: EdgeMark };
+  const stack: Item[] = roots.map((node) => ({ node, prefix: "", isLast: true, isRoot: true, suffix: "", depth: 0, group: "" })).reverse();
   while (stack.length) {
-    const { node, prefix, isLast, isRoot, suffix, depth, edgeMark } = stack.pop()!;
+    const { node, prefix, isLast, isRoot, suffix, depth, group, edgeMark } = stack.pop()!;
     // Beyond the cap the indent folds to "… depth": a 20k chain otherwise
     // builds quadratic prefix text and dies on string length.
     const head = isRoot ? "" : depth > PREFIX_CAP ? `… ${depth} ${isLast ? "└─ " : "├─ "}` : `${prefix}${isLast ? "└─ " : "├─ "}`;
@@ -180,15 +199,15 @@ export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] 
     const mark = st ? `${st === "added" ? "+" : st === "removed" ? "-" : "~"} ` : "";
     const kids = nextEdges(node.id);
     if (expanded.has(node.id)) {
-      out.push({ text: `${head}${mark}${label(node)}${suffix} ↩ (shown above)`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
+      pushRow(group, head, mark, label(node), `${suffix} ↩ (shown above)`, node.id, depth, st);
       continue;
     }
     expanded.add(node.id);
     if (opts.folded?.has(node.id) && kids.length) {
-      out.push({ text: `${head}${mark}${label(node)}${suffix} ▸ (${kids.length} folded)`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
+      pushRow(group, head, mark, label(node), `${suffix} ▸ (${kids.length} folded)`, node.id, depth, st);
       continue;
     }
-    out.push({ text: `${head}${mark}${label(node)}${suffix}`, nodeId: node.id, depth, ...(st ? { status: st } : {}) });
+    pushRow(group, head, mark, label(node), suffix, node.id, depth, st);
     const childPrefix = isRoot || depth > PREFIX_CAP ? "" : `${prefix}${isLast ? "   " : "│  "}`;
     const items: Item[] = [];
     kids.forEach((e, i) => {
@@ -199,12 +218,31 @@ export function treeLines(data: KeifuData, opts: TreeOptions = {}): FrameLine[] 
       const em = opts.edgeMarks?.get(edgeMarkKey(e.from, e.to, e.qty, occurrence));
       // A changed edge shows both quantities in place of the new one.
       const suffix = em?.note ? ` ${em.note}${e.type === "derive" ? " (derive)" : ""}${e.label ? ` — ${e.label}` : ""}` : edgeSuffix(e);
-      items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix, depth: depth + 1, edgeMark: em });
+      items.push({ node: c, prefix: childPrefix, isLast: i === kids.length - 1, isRoot: false, suffix, depth: depth + 1, group: node.id, edgeMark: em });
     });
     stack.push(...items.reverse());
   }
-  if (!roots.length && data.nodes.length)
+  if (!roots.length && data.nodes.length) {
     out.push({ text: "(no root nodes — every node has a parent; check for a cycle)" });
+    parts.push(null);
+  }
+  // Annotation column: within a sibling group, pad mark + label to the
+  // widest annotated row so the ×qty / (derive) / ↩ notes start in one
+  // display column. A group is padded only when some sibling label is
+  // wide or zero-width (hasWideChars); narrow-only groups — and with
+  // them every historical ASCII rendering — stay byte-identical.
+  const byGroup = new Map<string, number[]>();
+  parts.forEach((p, i) => { if (p) (byGroup.get(p.group) ?? byGroup.set(p.group, []).get(p.group)!).push(i); });
+  for (const idxs of byGroup.values()) {
+    if (!idxs.some((i) => hasWideChars(parts[i]!.seg))) continue;
+    const annotated = idxs.filter((i) => parts[i]!.tail !== "");
+    if (annotated.length < 2) continue;
+    const w = Math.max(...annotated.map((i) => strWidth(parts[i]!.seg)));
+    for (const i of annotated) {
+      const p = parts[i]!;
+      out[i]!.text = `${p.head}${padToDisplayWidth(p.seg, w)}${p.tail}`;
+    }
+  }
   return out;
 }
 
@@ -220,14 +258,21 @@ export function listLines(data: KeifuData): FrameLine[] {
   // node objects and all, on every comparison.
   for (const [g, nodes] of [...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
     lines.push({ text: `## ${g}` });
-    for (const n of nodes) {
+    const rows = nodes.map((n) => {
       const out = (children.get(n.id) ?? []).filter((e) => byId.has(e.to)).length;
       const into = (parents.get(n.id) ?? []).filter((e) => byId.has(e.from)).length;
       const role = n.meta?.role ? ` — ${n.meta.role}` : "";
       const miss = (parents.get(n.id) ?? []).find((e) => e.missing);
       const missText = miss ? `  (qty missing: ${miss.missing})` : "";
-      lines.push({ text: `  • ${label(n)}${role}  (in ${into} / out ${out})${missText}`, nodeId: n.id });
-    }
+      return { n, seg: `${label(n)}${role}`, tail: `  (in ${into} / out ${out})${missText}` };
+    });
+    // Same rule as the tree: the (in / out) counts form a column only
+    // when a label in the group is wide or zero-width; narrow-only
+    // groups render exactly as they always have.
+    const align = rows.some((r) => hasWideChars(r.seg));
+    const w = align ? Math.max(...rows.map((r) => strWidth(r.seg))) : 0;
+    for (const r of rows)
+      lines.push({ text: `  • ${align ? padToDisplayWidth(r.seg, w) : r.seg}${r.tail}`, nodeId: r.n.id });
   }
   return lines;
 }

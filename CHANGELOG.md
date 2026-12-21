@@ -6,6 +6,12 @@
   `examples/sample-meeting.json` now ships in the npm package and
   is listed with the working examples in the README. The Pages
   sample page is unchanged.
+- Japanese label column alignment: in the tree and list views, the
+  edge annotations (×qty, (derive), ↩ / ▸ notes in the tree; the
+  (in / out) counts in the list) now start in one display column per
+  sibling group / group section when a label in the group is wide or
+  zero-width (Japanese kana and kanji, combining marks). Narrow-only
+  data renders exactly as before, byte for byte.
 
 ## 0.14.0 (2026-12-16)
 

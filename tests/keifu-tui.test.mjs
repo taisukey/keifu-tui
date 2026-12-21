@@ -1541,3 +1541,82 @@ test("meeting-ledger sample loads clean and keeps the cross-meeting decision pat
   assert.deepEqual(findPath(d, "m1", "d-price2").path,
     ["m1", "m1-a2", "d-price", "d-price2"]);
 });
+
+// ---------- annotation column alignment (Japanese labels) ----------
+test("align: tree pads Japanese sibling labels so ×qty starts in one display column", () => {
+  const ja = { grammar: 1, nodes: [
+    { id: "root", label: "組立", group: "g" },
+    { id: "a", label: "ピストン", group: "g" },
+    { id: "b", label: "Circlip", group: "g" },
+    { id: "c", label: "六角ボルト", group: "g" },
+  ], edges: [
+    { from: "root", to: "a", qty: 2 },
+    { from: "root", to: "b", qty: 2 },
+    { from: "root", to: "c", qty: 12 },
+  ] };
+  assert.equal(renderTree(ja), [
+    "組立",
+    "├─ ピストン   ×2",
+    "├─ Circlip    ×2",
+    "└─ 六角ボルト ×12",
+  ].join("\n"));
+  // The × of every annotated sibling sits at the same display column.
+  const cols = renderTree(ja).split("\n").slice(1)
+    .map((l) => strWidth(l.slice(0, l.indexOf("×"))));
+  assert.ok(cols.every((c) => c === cols[0]));
+});
+
+test("align: a wide label without qty still opens the gate for its siblings", () => {
+  const mixed = { grammar: 1, nodes: [
+    { id: "root", label: "組立", group: "g" },
+    { id: "a", label: "ピストン", group: "g" },
+    { id: "b", label: "Circlip", group: "g" },
+    { id: "c", label: "六角ボルト", group: "g" },
+  ], edges: [
+    { from: "root", to: "a", qty: 1 },
+    { from: "root", to: "b", qty: 2 },
+    { from: "root", to: "c", qty: 4 },
+  ] };
+  assert.equal(renderTree(mixed), [
+    "組立",
+    "├─ ピストン",
+    "├─ Circlip    ×2",
+    "└─ 六角ボルト ×4",
+  ].join("\n"));
+});
+
+test("align: narrow-only data renders byte-identical to the historical form", () => {
+  const ascii = { grammar: 1, nodes: [
+    { id: "root", label: "Assembly", group: "g" },
+    { id: "a", label: "Piston", group: "g" },
+    { id: "b", label: "Circlip", group: "g" },
+    { id: "c", label: "Hex bolt", group: "g" },
+  ], edges: [
+    { from: "root", to: "a", qty: 2 },
+    { from: "root", to: "b", qty: 2 },
+    { from: "root", to: "c", qty: 12 },
+  ] };
+  assert.equal(renderTree(ascii), [
+    "Assembly",
+    "├─ Piston ×2",
+    "├─ Circlip ×2",
+    "└─ Hex bolt ×12",
+  ].join("\n"));
+});
+
+test("align: list pads Japanese labels so (in / out) starts in one display column", () => {
+  const ja = { grammar: 1, nodes: [
+    { id: "a", label: "ピストン", group: "駆動", meta: { role: "往復部品" } },
+    { id: "b", label: "Circlip", group: "駆動", meta: { role: "止め輪" } },
+    { id: "c", label: "六角ボルト", group: "駆動", meta: { role: "締結" } },
+  ], edges: [{ from: "a", to: "b", qty: 2 }] };
+  assert.equal(renderList(ja), [
+    "## 駆動",
+    "  • ピストン — 往復部品  (in 0 / out 1)",
+    "  • Circlip — 止め輪     (in 1 / out 0)",
+    "  • 六角ボルト — 締結    (in 0 / out 0)",
+  ].join("\n"));
+  const cols = renderList(ja).split("\n").slice(1)
+    .map((l) => strWidth(l.slice(0, l.indexOf("(in"))));
+  assert.ok(cols.every((c) => c === cols[0]));
+});

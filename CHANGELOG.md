@@ -16,6 +16,11 @@
   `examples/sample-meeting.json` now ships in the npm package and
   is listed with the working examples in the README. The Pages
   sample page is unchanged.
+- The camp-gear sample graduates to a bundled example:
+  `examples/sample-camp-gear.json` now ships in the npm package and
+  is listed with the working examples in the README. A Pages sample
+  page (EN / JA) counts a pack's weight in grams; one item is not
+  weighed yet and stays `missing: "unweighed"`, out of the total.
 - Japanese label column alignment: in the tree and list views, the
   edge annotations (×qty, (derive), ↩ / ▸ notes in the tree; the
   (in / out) counts in the list) now start in one display column per

@@ -121,8 +121,9 @@ TUI を組み込む側（herdr のペインやエージェント）への往復�
 }
 ```
 
-- 動くサンプルは `examples/sample-parts.json`、会議台帳のサンプルは `examples/sample-meeting.json`（架空データ）に入っています。
+- 動くサンプルは `examples/sample-parts.json`、会議台帳のサンプルは `examples/sample-meeting.json`、キャンプ道具のサンプルは `examples/sample-camp-gear.json`（いずれも架空データ）に入っています。
 - 会議台帳の見本ページ（架空データ）：https://taisukey.github.io/keifu-tui/sample-meeting.html
+- キャンプ道具の見本ページ（架空データ）：https://taisukey.github.io/keifu-tui/sample-camp-gear.html
 - `"grammar": 1` はデータ自体の版です。無いファイルは grammar 1 として読みます。
 - CSV も開けます。`id,label,parent,qty` の列を持つ `.csv`（`examples/sample-parts.csv` 参照）は全モードで使えます。
 - 個数がまだ決まっていない辺は、理由（`unweighed` / `unpriced` / `unknown`）付きの `missing` で書けます。合計は既知分だけである事を明示します。詳しくは [docs/missing.md](docs/missing.md) を参照してください。

@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, missingAbove, missingInRollup, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
@@ -1009,8 +1009,21 @@ export function stepMouse(s0, btn, x, y, ctx) {
     return ensureVisible({ ...s, selRow: row, selectedId: lines[row].nodeId,
         lastClick: { row, at: now } }, ctx);
 }
-function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "", diffEdgeMarks, selectOut) {
+/** The faint context line under the frame in interactive mode: the
+ * open file, the view, where the selection sits (row / total), the
+ * selected node, and the keys that matter. Plain text — draw() dims
+ * it when colour is on. Pure, so the wording, the follow-the-
+ * selection behaviour and the fit to the terminal width are testable
+ * without a terminal. */
+export function contextFooterText(file, view, selRow, total, sel, width) {
+    return fit(` ${file || "(no file)"} · ${view} · ${selRow + 1}/${total}${sel ? ` · ${sel.label} (${sel.id})` : ""} · j/k move · Enter root · / search · [ ] pane · q quit`, width);
+}
+function interactive(initialData, initial, splash = true, color = true, hc = false, diffMarks, diffStatus = "", diffEdgeMarks, selectOut, fileLabel = "") {
     let data = initialData;
+    // The open file, for the context footer. An import (i) replaces
+    // the data mid-session; draw() picks the new path up from the
+    // "loaded:" status the reducer leaves behind.
+    let ctxFile = fileLabel;
     let state = { ...initialUiState(data, initial, diffMarks, diffEdgeMarks), status: diffStatus };
     // View model cache: rebuilt only when data identity or view shape changes.
     let modelCache;
@@ -1046,7 +1059,8 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
     const draw = () => {
         const W = out.columns ?? 100;
         const c = ctx();
-        const f = buildFrame(data, state.view, state.selectedId, W, out.rows ?? 30, state.selRow, treeOptsOf(state), c.model, state.detailTab, state.scrollTop);
+        // One row is reserved under the frame for the context footer.
+        const f = buildFrame(data, state.view, state.selectedId, W, (out.rows ?? 30) - 1, state.selRow, treeOptsOf(state), c.model, state.detailTab, state.scrollTop);
         // Compose PLAIN lines first, overlay second, colour last: splicing a line
         // that already carries escape codes miscounts its display width and the
         // row overflows the terminal (the 0.2.0 menu wrap bug).
@@ -1058,6 +1072,17 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
             lines.push(r.right ? `│${r.left}│${r.right}│` : `│${r.left}│`);
         });
         lines.push(f.bottom, f.footer);
+        // Context footer: one faint line under the frame. The status /
+        // prompt / search lines take the frame's own footer line above
+        // it (lines.length - 2 below), so this line survives every mode.
+        // An import replaces the file being shown: its "loaded:" status
+        // is where the new path arrives.
+        const lm = /^loaded: (.+) \(\d+ nodes\)$/.exec(state.status);
+        if (lm)
+            ctxFile = lm[1];
+        const selNode = data.nodes.find((n) => n.id === state.selectedId);
+        const ctxText = contextFooterText(ctxFile, state.view, state.selRow, c.model?.lines.length ?? 0, selNode, W);
+        lines.push(color ? `\x1b[2m${ctxText}\x1b[0m` : ctxText);
         if (state.mode === "menu") {
             const padded = menuLines(state.menuCursor).map((l) => l + " ".repeat(Math.max(0, f.leftW - MENU_W)));
             lines = overlayLines(lines, padded, 1, 1);
@@ -1065,11 +1090,11 @@ function interactive(initialData, initial, splash = true, color = true, hc = fal
         if (state.mode === "help")
             lines = overlayLines(lines, HELP_LINES, 2, 4);
         if (state.mode === "prompt")
-            lines[lines.length - 1] = fit(` import path: ${state.promptText}▮`, W);
+            lines[lines.length - 2] = fit(` import path: ${state.promptText}▮`, W);
         else if (state.mode === "search")
-            lines[lines.length - 1] = fit(` /${state.promptText}▮`, W);
+            lines[lines.length - 2] = fit(` /${state.promptText}▮`, W);
         else if (state.status)
-            lines[lines.length - 1] = fit(` ${state.status}`, W);
+            lines[lines.length - 2] = fit(` ${state.status}`, W);
         if (color)
             lines[0] = lines[0].replace("◉", "\x1b[93m●\x1b[0m");
         if (color && state.mode === "main") {
@@ -1292,7 +1317,7 @@ function main(argv) {
             const status = diffIsEmpty(d) ? "diff: no differences"
                 : `diff: +${d.added.nodes.length} -${d.removed.nodes.length} ~${d.changed.nodes.length} nodes, ` +
                     `+${d.added.edges.length} -${d.removed.edges.length} ~${d.changed.edges.length} edges (marks in tree)`;
-            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, themeName === "hc", marks, status, edgeMarks);
+            interactive(merged, "tree", args.splash, process.env.NO_COLOR === undefined, themeName === "hc", marks, status, edgeMarks, undefined, `${args.diff[0]} vs ${args.diff[1]}`);
             return 0;
         }
         console.log(runDiff(a, b, args.json, process.stdout.columns ?? 100));
@@ -1341,7 +1366,7 @@ function main(argv) {
     }
     const dumb = process.env.TERM === "dumb";
     if (!args.print && !args.json && !dumb && process.stdout.isTTY) {
-        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, themeName === "hc", undefined, "", undefined, args.selectOut);
+        interactive(data, args.view, args.splash, process.env.NO_COLOR === undefined, themeName === "hc", undefined, "", undefined, args.selectOut, args.file);
         return 0;
     }
     if (args.json) {

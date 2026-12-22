@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { type KeifuData, type KeifuNode, type View, type DiffStatus, type EdgeMark, type FrameLine, type TreeOptions, type QueryVerb } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export declare const VERSION = "0.14.0";
+export declare const VERSION = "0.15.0";
 export type DetailTab = "detail" | "needs" | "used-by";
 export declare const DETAIL_TABS: DetailTab[];
 export declare function detailTabLines(data: KeifuData, node: KeifuNode, tab: DetailTab, marks?: ReadonlyMap<string, DiffStatus>): string[];
@@ -203,3 +203,10 @@ export declare function step(s0: UiState, key: string, ctx: UiCtx): UiState;
  *  Enter. Mouse never clears the status line. */
 export declare const DOUBLE_CLICK_MS = 400;
 export declare function stepMouse(s0: UiState, btn: number, x: number, y: number, ctx: UiCtx): UiState;
+/** The faint context line under the frame in interactive mode: the
+ * open file, the view, where the selection sits (row / total), the
+ * selected node, and the keys that matter. Plain text — draw() dims
+ * it when colour is on. Pure, so the wording, the follow-the-
+ * selection behaviour and the fit to the terminal width are testable
+ * without a terminal. */
+export declare function contextFooterText(file: string, view: View, selRow: number, total: number, sel: KeifuNode | undefined, width: number): string;

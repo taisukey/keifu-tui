@@ -147,6 +147,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
   - right pane — the selected node's detail
   - key bar at the bottom
 - The selection is highlighted. The detail pane follows it.
+- A faint context line under the frame names the open file, the view, the selection position and the main keys. It follows the selection.
 - Redraws on resize. Scrolls to keep the selection visible.
 - Click the mini mark (or press `m`) for a Finder-style menu: import another JSON file, switch views, replay the splash, help, quit. Every item shows its shortcut.
 - Mouse wheel scrolls without moving the selection. Click a row to select it. Double-click to re-root.

@@ -741,12 +741,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.14\.0/);
+    assert.match(out, /wrapper ran 0\.15\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.14.0");
+  assert.equal(out.trim(), "keifu-tui 0.15.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -1721,4 +1721,33 @@ test("align: list pads Japanese labels so (in / out) starts in one display colum
   const cols = renderList(ja).split("\n").slice(1)
     .map((l) => strWidth(l.slice(0, l.indexOf("(in"))));
   assert.ok(cols.every((c) => c === cols[0]));
+});
+
+// ---------- 0.15.0: context footer ----------
+import { contextFooterText } from "../dist/keifu-tui.js";
+
+test("0.15.0: the context footer names file, view, position, selection and keys", () => {
+  const sel = { id: "d-form", label: "form first" };
+  assert.equal(
+    contextFooterText("examples/sample-meeting.json", "tree", 2, 13, sel, 200).trimEnd(),
+    " examples/sample-meeting.json · tree · 3/13 · form first (d-form) · j/k move · Enter root · / search · [ ] pane · q quit");
+});
+
+test("0.15.0: the context footer follows the selection", () => {
+  const a = contextFooterText("f.json", "tree", 0, 13, { id: "a", label: "A" }, 200);
+  const b = contextFooterText("f.json", "tree", 5, 13, { id: "b", label: "B" }, 200);
+  assert.match(a, /1\/13 · A \(a\)/);
+  assert.match(b, /6\/13 · B \(b\)/);
+});
+
+test("0.15.0: the context footer omits the selection segment when nothing is selected", () => {
+  const s = contextFooterText("", "list", 0, 4, undefined, 200);
+  assert.equal(s.trimEnd(), " (no file) · list · 1/4 · j/k move · Enter root · / search · [ ] pane · q quit");
+});
+
+test("0.15.0: the context footer fits the terminal width, Japanese labels included", () => {
+  const sel = { id: "x", label: "決定：受け口は一枚の画面から始める" };
+  const s = contextFooterText("examples/sample-meeting.json", "tree", 2, 13, sel, 24);
+  assert.ok(sw2(s) <= 24, `width ${sw2(s)} <= 24`);
+  assert.ok(s.startsWith(" examples/sample-me"));
 });

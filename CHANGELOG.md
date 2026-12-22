@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-12-23)
+
+- Context footer in interactive mode: a faint line under the
+  frame names the open file, the current view, the selection
+  position (row / total) and the selected node, plus the main
+  keys. It follows the selection as it moves, and an import (i)
+  updates the file name it shows. Non-interactive output
+  (--print / --json / --query) is unchanged.
+
 - The camp-gear sample now has an English data file,
   `examples/sample-camp-gear.en.json` (same structure,
   English labels and notes), and the English Pages sample

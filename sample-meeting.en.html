@@ -136,3 +136,11 @@ npx @taisukey/keifu-tui sample-meeting.json --query where-used d-price</pre>
   });
 })();
 </script>
+
+<style>
+/* mode button unified with the keifu entrance (.btn face) */
+#modeBtn{display:inline-block;font:inherit;font-size:13px;line-height:22px;padding:6px 14px;border:1px solid currentColor;border-radius:0;background:none;color:inherit;cursor:pointer}
+#modeBtn:hover{background:#ffff00;color:#000;border-color:#ffff00}
+html[data-mode="dark"] #modeBtn{border-color:#e8e8ea;color:#e8e8ea;background:none}
+@media (prefers-color-scheme:dark){html[data-mode="system"] #modeBtn{border-color:#e8e8ea;color:#e8e8ea;background:none}}
+</style>

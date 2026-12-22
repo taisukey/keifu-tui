@@ -22,6 +22,7 @@
     "examples/sample-parts.json",
     "examples/sample-parts.csv",
     "examples/sample-meeting.json",
+    "examples/sample-meeting.en.json",
     "examples/sample-camp-gear.json",
     "README.md",
     "README.ja.md",

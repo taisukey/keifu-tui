@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The meeting sample now has an English data file,
+  `examples/sample-meeting.en.json` (same structure, English
+  labels, quotes and speakers), and the English Pages sample
+  uses it throughout: its screenshot is rendered from the
+  English data and its open / query commands name the English
+  file. The Japanese page and data are unchanged.
+
 - CSV export: `toCsv` in the core is `parseCsv`'s inverse.
   Grammar data goes back to the same CSV columns, so a file
   that came in as CSV can be worked on and written back out

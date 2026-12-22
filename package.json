@@ -24,6 +24,7 @@
     "examples/sample-meeting.json",
     "examples/sample-meeting.en.json",
     "examples/sample-camp-gear.json",
+    "examples/sample-camp-gear.en.json",
     "README.md",
     "README.ja.md",
     "LICENSE"

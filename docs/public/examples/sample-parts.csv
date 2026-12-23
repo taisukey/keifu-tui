@@ -1,0 +1,10 @@
+id,label,kind,group,day,parent,qty,code,note
+proj,Project,root,design,0,,,PRJ,
+eng,Engine assembly,assembly,design,0,proj,1,ENG-000,
+pst,Piston,part,proto,1,eng,1,PST-201,
+crk,Crankshaft,assembly,proto,1,eng,1,CRK-100,
+cyl,Cylinder,part,proto,1,eng,1,CYL-110,
+clip,Circlip,part,verify,2,pst,2,CLIP,Shared fastener
+clip,,,,,crk,2,,
+gsk,Gasket,part,verify,2,cyl,1,GSK-050,
+blt,Bolt M6,part,verify,2,cyl,4,BLT-M6,Shared fastener

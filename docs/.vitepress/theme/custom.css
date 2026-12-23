@@ -1,0 +1,26 @@
+:root{
+  --vp-font-family-base: ui-monospace,"SF Mono",SFMono-Regular,Menlo,Monaco,"Cascadia Mono",Consolas,"Hiragino Kaku Gothic ProN",monospace;
+  --vp-c-brand-1:#070708; --vp-c-brand-2:#070708; --vp-c-brand-3:#070708;
+  --vp-c-bg:#f7f7f8; --vp-c-text-1:#070708; --vp-c-text-2:#8e8e95;
+}
+.dark{ --vp-c-bg:#151516; --vp-c-text-1:#e8e8ea; --vp-c-brand-1:#e8e8ea; --vp-c-brand-2:#e8e8ea; --vp-c-brand-3:#e8e8ea; }
+.vp-doc{ font-size:14px; line-height:24px; }
+.vp-doc a:hover{ background:#ffff00; color:#000; text-decoration:none; }
+.dark .vp-doc a:hover{ background:#ffff00; color:#000; }
+::selection{ background:#ffff00; color:#000; }
+/* house footer (st-foot), same face as the Pages */
+.st-foot{ max-width:688px; margin:0; padding:0 0 8px; font-size:13px; line-height:22px; color:var(--vp-c-text-2); }
+.st-foot .frow{ display:flex; align-items:center; margin-top:7px; }
+.st-foot .frow:first-child{ margin-top:30px; }
+.st-foot .frow .mark{ flex:none; margin-right:12px; color:var(--vp-c-text-1); }
+.st-foot .frow .mark svg{ height:19px; width:auto; display:block; }
+.st-foot .ckglyph{ flex:none; margin-right:12px; display:inline-flex; opacity:.6; }
+.st-foot .ckglyph svg{ width:14px; height:14px; display:block; }
+.st-foot .ficons{ display:inline-flex; align-items:center; }
+.st-foot .ficons a{ color:inherit; opacity:.6; line-height:0; margin-right:15px; }
+.st-foot .ficons a:last-child{ margin-right:0; }
+.st-foot .ficons a:hover{ opacity:1; background:none; }
+.st-foot .ficons svg{ width:14px; height:14px; display:block; }
+.st-foot .muted{ opacity:.65; }
+/* language pair link (successor of the langline on the static pages) */
+.pair-link{ font-size:13px; }

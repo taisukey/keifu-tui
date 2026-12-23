@@ -1,0 +1,181 @@
+{
+ "edges": [
+  {
+   "from": "pack",
+   "qty": 1,
+   "to": "shelter"
+  },
+  {
+   "from": "pack",
+   "qty": 1,
+   "to": "cook"
+  },
+  {
+   "from": "pack",
+   "qty": 1,
+   "to": "pouch"
+  },
+  {
+   "from": "pack",
+   "qty": 1150,
+   "to": "gram"
+  },
+  {
+   "from": "shelter",
+   "qty": 1,
+   "to": "tent"
+  },
+  {
+   "from": "shelter",
+   "qty": 6,
+   "to": "pegs"
+  },
+  {
+   "from": "tent",
+   "qty": 1280,
+   "to": "gram"
+  },
+  {
+   "from": "pegs",
+   "qty": 45,
+   "to": "gram"
+  },
+  {
+   "from": "cook",
+   "qty": 1,
+   "to": "stove"
+  },
+  {
+   "from": "cook",
+   "qty": 1,
+   "to": "pot"
+  },
+  {
+   "from": "stove",
+   "qty": 92,
+   "to": "gram"
+  },
+  {
+   "from": "pot",
+   "qty": 230,
+   "to": "gram"
+  },
+  {
+   "from": "pouch",
+   "qty": 1,
+   "to": "lamp"
+  },
+  {
+   "from": "pouch",
+   "qty": 2,
+   "to": "sheet"
+  },
+  {
+   "from": "pouch",
+   "qty": 1,
+   "to": "knife"
+  },
+  {
+   "from": "lamp",
+   "qty": 58,
+   "to": "gram"
+  },
+  {
+   "from": "sheet",
+   "qty": 15,
+   "to": "gram"
+  },
+  {
+   "from": "knife",
+   "missing": "unweighed",
+   "to": "gram"
+  }
+ ],
+ "grammar": 1,
+ "nodes": [
+  {
+   "group": "Set",
+   "id": "pack",
+   "kind": "set",
+   "label": "Backpack set",
+   "meta": {
+    "note": "Everything carried for a weekend of tent camping"
+   }
+  },
+  {
+   "group": "Sleep",
+   "id": "shelter",
+   "kind": "set",
+   "label": "Sleep set"
+  },
+  {
+   "group": "Sleep",
+   "id": "tent",
+   "kind": "gear",
+   "label": "Tent",
+   "meta": {
+    "note": "3-season, sleeps one"
+   }
+  },
+  {
+   "group": "Sleep",
+   "id": "pegs",
+   "kind": "gear",
+   "label": "Pegs"
+  },
+  {
+   "group": "Cooking",
+   "id": "cook",
+   "kind": "set",
+   "label": "Cook set"
+  },
+  {
+   "group": "Cooking",
+   "id": "stove",
+   "kind": "gear",
+   "label": "Stove"
+  },
+  {
+   "group": "Cooking",
+   "id": "pot",
+   "kind": "gear",
+   "label": "Cooker",
+   "meta": {
+    "note": "0.9 L, with a lid"
+   }
+  },
+  {
+   "group": "Small items",
+   "id": "pouch",
+   "kind": "set",
+   "label": "Pouch"
+  },
+  {
+   "group": "Small items",
+   "id": "lamp",
+   "kind": "gear",
+   "label": "Headlamp"
+  },
+  {
+   "group": "Small items",
+   "id": "sheet",
+   "kind": "gear",
+   "label": "Repair sheet"
+  },
+  {
+   "group": "Small items",
+   "id": "knife",
+   "kind": "gear",
+   "label": "Knife",
+   "meta": {
+    "note": "Handed down from family; not weighed yet"
+   }
+  },
+  {
+   "group": "Unit",
+   "id": "gram",
+   "kind": "unit",
+   "label": "gram"
+  }
+ ]
+}

@@ -5,3 +5,6 @@ keifu-tui-publish.command
 .env.*
 .claude/
 .cursor/
+docs/node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/

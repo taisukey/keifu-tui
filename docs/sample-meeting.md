@@ -39,6 +39,10 @@ html[data-mode="dark"] .pg-sample-meeting #modeBtn {border-color:#e8e8ea;color:#
 @media (prefers-color-scheme:dark) {
 html[data-mode="system"] .pg-sample-meeting #modeBtn {border-color:#e8e8ea;color:#e8e8ea;background:none}
 }
+html[data-mode="dark"] .pg-sample-meeting {background:#151516;color:#e8e8ea}
+@media (prefers-color-scheme:dark) {
+html[data-mode="system"] .pg-sample-meeting {background:#151516;color:#e8e8ea}
+}
 </style>
 
 <div class="pg pg-sample-meeting">

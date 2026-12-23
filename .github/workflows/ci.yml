@@ -13,6 +13,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [18, 22, 24]
+        exclude:
+          # macOS runners are scarce and queue long. Node version
+          # coverage comes from Ubuntu; macOS only proves the package
+          # runs on a Mac, with one Node version.
+          - os: macos-latest
+            node: 18
+          - os: macos-latest
+            node: 24
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

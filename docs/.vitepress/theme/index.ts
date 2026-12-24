@@ -8,7 +8,11 @@ export default {
   extends: DefaultTheme,
   Layout() {
     return h(DefaultTheme.Layout, null, {
-      'doc-after': () => h(Footer)
+      'doc-after': () => h(Footer),
+      // The language switcher sits at the top of the sidebar, so every
+      // page that has a sidebar offers the languages it exists in.
+      'sidebar-nav-before': () =>
+        h('div', { class: 'side-lang' }, [h(PairLink)])
     })
   },
   enhanceApp({ app }) {

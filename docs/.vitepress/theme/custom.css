@@ -24,3 +24,7 @@
 .st-foot .muted{ opacity:.65; }
 /* language pair link (successor of the langline on the static pages) */
 .pair-link{ font-size:13px; }
+
+/* language switcher at the top of the sidebar */
+.side-lang{ padding:0 0 6px; }
+.side-lang .pair-link{ margin:0; }

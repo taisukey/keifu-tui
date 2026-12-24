@@ -73,9 +73,9 @@ npx @taisukey/keifu-tui sample-meeting.en.json --query where-used d-price</pre>
 <p>All data is fictional. No real meetings, no real people.</p>
 <h2>The same data in the other tools</h2>
 <ul>
-<li><a href="https://taisukey.github.io/holon/sample-meeting.en.html">holon sample: drill into a meeting</a> — the drill-in seat.</li>
-<li><a href="https://taisukey.github.io/ohgi/sample-meeting.en.html">ohgi</a> — the whole-at-a-glance seat.</li>
-<li><a href="https://taisukey.github.io/chatmap/sample-quote-drawer.en.html">chatmap sample: quote drawer</a> — the provenance seat.</li>
+<li><a href="https://taisukey.github.io/holon/sample-meeting.en.html" target="_blank" rel="noreferrer">holon sample: drill into a meeting</a> — the drill-in seat.</li>
+<li><a href="https://taisukey.github.io/ohgi/sample-meeting.en.html" target="_blank" rel="noreferrer">ohgi</a> — the whole-at-a-glance seat.</li>
+<li><a href="https://taisukey.github.io/chatmap/sample-quote-drawer.en.html" target="_blank" rel="noreferrer">chatmap sample: quote drawer</a> — the provenance seat.</li>
 <li><a href="https://github.com/taisukey/keifu-tui">keifu-tui (GitHub)</a></li>
 </ul>
 </div>

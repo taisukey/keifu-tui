@@ -73,9 +73,9 @@ npx @taisukey/keifu-tui sample-meeting.json --query where-used d-price</pre>
 <p>データは全部架空です。会議も人物も実在しません。</p>
 <h2>同じデータを、他の道具で</h2>
 <ul>
-<li><a href="https://taisukey.github.io/holon/sample-meeting.html">holon サンプル：会議を潜る</a> ― 潜って調べる席です。</li>
-<li><a href="https://taisukey.github.io/ohgi/sample-meeting.html">ohgi</a> ― 全体をひと目で見渡す席です。</li>
-<li><a href="https://taisukey.github.io/chatmap/sample-quote-drawer.html">chatmap サンプル：引用ドロワー</a> ― 来歴を辿る席です。</li>
+<li><a href="https://taisukey.github.io/holon/sample-meeting.html" target="_blank" rel="noreferrer">holon サンプル：会議を潜る</a> ― 潜って調べる席です。</li>
+<li><a href="https://taisukey.github.io/ohgi/sample-meeting.html" target="_blank" rel="noreferrer">ohgi</a> ― 全体をひと目で見渡す席です。</li>
+<li><a href="https://taisukey.github.io/chatmap/sample-quote-drawer.html" target="_blank" rel="noreferrer">chatmap サンプル：引用ドロワー</a> ― 来歴を辿る席です。</li>
 <li><a href="https://github.com/taisukey/keifu-tui">keifu-tui（GitHub）</a></li>
 </ul>
 </div>

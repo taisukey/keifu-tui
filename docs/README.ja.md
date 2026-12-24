@@ -130,7 +130,7 @@ TUI を組み込む側（herdr のペインやエージェント）への往復�
 - キャンプ道具の見本ページ（架空データ）：https://taisukey.github.io/keifu-tui/sample-camp-gear.html
 - `"grammar": 1` はデータ自体の版です。無いファイルは grammar 1 として読みます。
 - CSV も開けます。`id,label,parent,qty` の列を持つ `.csv`（`examples/sample-parts.csv` 参照）は全モードで使えます。
-- 個数がまだ決まっていない辺は、理由（`unweighed` / `unpriced` / `unknown`）付きの `missing` で書けます。合計は既知分だけである事を明示します。詳しくは [docs/missing.md](missing.md) を参照してください。
+- 個数がまだ決まっていない辺は、理由（`unweighed` / `unpriced` / `unknown`）付きの `missing` で書けます。合計は既知分だけである事を明示します。詳しくは [docs/missing.md](docs/missing.md) を参照してください。
 
 ## ビュー
 
@@ -196,7 +196,7 @@ npm run build
 
 ### 設計仕様（.ael）
 
-境界の仕様と、その正直な限界は [docs/architecture-spec.md](architecture-spec.md) にあります。大きな系譜の実測は [docs/measured.md](measured.md) にあります。
+境界の仕様と、その正直な限界は [docs/architecture-spec.md](docs/architecture-spec.md) にあります。大きな系譜の実測は [docs/measured.md](docs/measured.md) にあります。
 
 ## 一家
 

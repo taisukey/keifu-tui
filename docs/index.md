@@ -131,7 +131,7 @@ The data file is the keifu grammar — the same JSON that `@taisukey/keifu` rend
 - Camp-gear sample page (fictional data): https://taisukey.github.io/keifu-tui/sample-camp-gear.en.html
 - `"grammar": 1` versions the data itself. Files without it read as grammar 1.
 - CSV works too: a `.csv` file with `id,label,parent,qty` columns (see `examples/sample-parts.csv`) opens in every mode.
-- A qty not decided yet is written as `missing` with a reason (`unweighed` / `unpriced` / `unknown`) on the edge; totals then say they are the known part only. See [docs/missing.md](missing.md).
+- A qty not decided yet is written as `missing` with a reason (`unweighed` / `unpriced` / `unknown`) on the edge; totals then say they are the known part only. See [docs/missing.md](docs/missing.md).
 
 ## Views
 
@@ -197,7 +197,7 @@ npm run build
 
 ### Architecture spec (.ael)
 
-The boundary spec and its honest limit are in [docs/architecture-spec.md](architecture-spec.md). Large-lineage measurements are in [docs/measured.md](measured.md).
+The boundary spec and its honest limit are in [docs/architecture-spec.md](docs/architecture-spec.md). Large-lineage measurements are in [docs/measured.md](docs/measured.md).
 
 ## The family
 

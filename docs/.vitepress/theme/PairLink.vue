@@ -8,8 +8,8 @@ const { page, theme } = useData()
 // URLs unchanged). Which languages the current page exists in comes
 // from theme.langMap, which config.mts builds from the actual source
 // files — only languages whose file is really there are offered, so a
-// page with no pair (the study notes, architecture-spec and measured,
-// Japanese only) shows its own language alone instead of a dead link.
+// page with no pair (the study notes, Japanese only) shows its own
+// language alone instead of a dead link.
 // The entrance exception (index.md EN <-> README.ja.md JA) is folded
 // into one map entry in config.mts. Map values are served paths, so
 // the rewritten docs (architecture-spec / measured / missing) are

@@ -26,17 +26,13 @@ const servedPath = (rel: string) => REWRITES[rel] ?? rel
 // never from the filename alone: in this site's pairs the bare stem
 // is Japanese and its ".en" sibling is English. A bare file with no
 // pair is English, except the pages listed in LANG_OVERRIDE, which
-// exist in Japanese only (the two study notes) or are grouped with
-// the Japanese sidebar by the site's own arrangement
-// (architecture-spec / measured, served under /docs/ by the rewrites
-// above). Values in the map are served paths (rewrites applied), so
+// exist in Japanese only (the two study notes). Values in the map
+// are served paths (rewrites applied), so
 // PairLink links and sidebar keys use the URLs the pages are
 // actually on. PairLink reads this map to offer only the languages
 // a page exists in.
 const EXCLUDED_DIRS = new Set(['public', '.vitepress', 'node_modules'])
 const LANG_OVERRIDE: Record<string, 'en' | 'ja'> = {
-  'architecture-spec': 'ja',
-  measured: 'ja',
   'study/ink-preview': 'ja',
   'study/tui-experimental-concept': 'ja'
 }
@@ -92,8 +88,9 @@ const sourceMap: Record<string, string> = { ...REWRITES }
 // --- per-language sidebars -----------------------------------------------
 // The same sections and items as the old single sidebar, split by
 // language: a page lists only pages of its own language. The
-// Japanese-only pages (architecture spec, measured, the two study
-// notes) appear only in the Japanese sidebar.
+// Japanese-only pages (the two study notes) appear only in the
+// Japanese sidebar; the English docs under /docs/ (architecture
+// spec, measured, missing) appear only in the English sidebar.
 // VitePress resolves the multi-sidebar object by '/'-segment count and,
 // among keys of equal length, in config order (first prefix match wins),
 // so keys are emitted longest-first within each segment group: suffixed
@@ -112,6 +109,8 @@ const sidebarEn = [
     text: 'Docs',
     items: [
       { text: 'Missing quantities', link: '/docs/missing' },
+      { text: 'Architecture spec', link: '/docs/architecture-spec' },
+      { text: 'Measured', link: '/docs/measured' },
       { text: 'Decision: TUI renderer', link: '/DECISION-tui-renderer' },
       { text: 'Changelog', link: '/CHANGELOG' },
       { text: 'Security', link: '/SECURITY' },
@@ -131,8 +130,6 @@ const sidebarJa = [
   {
     text: 'Docs',
     items: [
-      { text: 'Architecture spec', link: '/docs/architecture-spec' },
-      { text: 'Measured', link: '/docs/measured' },
       { text: 'Study: Ink preview', link: '/study/ink-preview' },
       { text: 'Study: TUI experimental concept', link: '/study/tui-experimental-concept' }
     ]
@@ -156,6 +153,22 @@ const sidebarByKey: Record<string, typeof sidebarEn> = {}
   for (const [key, sidebar] of entries) sidebarByKey[key] = sidebar
 }
 
+// --- per-page <html lang> -------------------------------------------------
+// The generated <html lang> must match each page's real language.
+// VitePress stamps the SSR shell with the site-wide lang and
+// transformPageData cannot reach that attribute without locale
+// routing, so transformHtml rewrites it per page at build time,
+// resolving the language from the same pair map, through the same
+// rewrite table PairLink and LangNavLink consult via sourceMap.
+function pageLang(relativePath: string): 'en' | 'ja' | undefined {
+  const served = servedPath(relativePath)
+  for (const langs of Object.values(langMap)) {
+    if (langs.en === served) return 'en'
+    if (langs.ja === served) return 'ja'
+  }
+  return undefined
+}
+
 export default defineConfig({
   base: '/keifu-tui/',
   title: 'keifu-tui',
@@ -164,6 +177,10 @@ export default defineConfig({
   // URLs), never a page source.
   srcExclude: ['public/**/*.md'],
   rewrites: REWRITES,
+  transformHtml(code, _id, ctx) {
+    const lang = pageLang(ctx.pageData.relativePath)
+    if (lang) return code.replace('<html lang="en-US"', `<html lang="${lang}"`)
+  },
   head: [
     ['link', { rel: 'icon', href: '/keifu-tui/docs/logo-light.svg' }],
     // Cloudflare Web Analytics: the family shares one beacon

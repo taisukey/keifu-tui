@@ -5,7 +5,7 @@ zero, and should not pretend to be one. It says why.
 
 The grammar as a whole — the shape, quantities, days, and what
 validation refuses — is specified in one place:
-[keifu grammar 1](https://taisukey.github.io/keifu/grammar.md).
+[keifu grammar 1](https://taisukey.github.io/keifu/grammar.html).
 This page is the missing-quantity part of it.
 
 ## The words

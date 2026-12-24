@@ -212,8 +212,8 @@ npm run build
 - [ohgi](https://github.com/taisukey/ohgi) — 同じ木のサンバースト／icicle 表示
 - [holon](https://github.com/taisukey/holon) — どの部分も全体になれる木の探索
 - [chatmap](https://github.com/taisukey/chatmap) — チャットのスレッドを地図にするスキル
-- 文法そのもの：[keifu 文法 1](https://taisukey.github.io/keifu/grammar.ja.md) — 言葉での仕様。JSON Schema と適合の案内もここから辿れます。
-- 変換器：[変換器の型](https://taisukey.github.io/keifu/converters.ja.md) — 一家の変換器が守る約束と、それを測るペアフィクスチャ。
+- 文法そのもの：[keifu 文法 1](https://taisukey.github.io/keifu/grammar.ja.html) — 言葉での仕様。JSON Schema と適合の案内もここから辿れます。
+- 変換器：[変換器の型](https://taisukey.github.io/keifu/converters.ja.html) — 一家の変換器が守る約束と、それを測るペアフィクスチャ。
 
 
 ## ライセンス

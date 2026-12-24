@@ -13,41 +13,19 @@ title: "keifu-tui sample: counting camp-gear weight as a lineage (fictional data
 :root {--color-fg:#151516;--color-fg3:#8a8a90}
 .pg-sample-camp-gear .sg-head {margin:0 0 26px}
 .pg-sample-camp-gear a {color:#151516}
-.pg-sample-camp-gear #modeBtn {font:inherit;font-size:13px;padding:8px 15px;border:1px solid #e2e2e6;border-radius:8px;background:#fff;color:#2a2a2c;cursor:pointer}
-html[data-mode="dark"] {--color-fg:#e8e8ea;--color-fg3:#9a9aa0;color-scheme:dark}
-html[data-mode="dark"] body {background:#151516;color:#e8e8ea}
-html[data-mode="dark"] .pg-sample-camp-gear p, html[data-mode="dark"] .pg-sample-camp-gear li {color:#d8d8dc}
-html[data-mode="dark"] .pg-sample-camp-gear a {color:#e8e8ea}
-html[data-mode="dark"] .pg-sample-camp-gear #modeBtn {background:#1d1d1f;color:#e8e8ea;border-color:#333336}
-html[data-mode="system"] {color-scheme:light dark}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] {--color-fg:#e8e8ea;--color-fg3:#9a9aa0}
-html[data-mode="system"] body {background:#151516;color:#e8e8ea}
-html[data-mode="system"] .pg-sample-camp-gear p, html[data-mode="system"] .pg-sample-camp-gear li {color:#d8d8dc}
-html[data-mode="system"] .pg-sample-camp-gear a {color:#e8e8ea}
-html[data-mode="system"] .pg-sample-camp-gear #modeBtn {background:#1d1d1f;color:#e8e8ea;border-color:#333336}
-}
-html[data-mode="dark"] .pg-sample-camp-gear img {border-color:#333336}
-html[data-mode="dark"] .pg-sample-camp-gear pre {border:1px solid #333336}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-camp-gear img {border-color:#333336}
-html[data-mode="system"] .pg-sample-camp-gear pre {border:1px solid #333336}
-}
-.pg-sample-camp-gear #modeBtn {display:inline-block;font:inherit;font-size:13px;line-height:22px;padding:6px 14px;border:1px solid currentColor;border-radius:0;background:none;color:inherit;cursor:pointer}
-.pg-sample-camp-gear #modeBtn:hover {background:#ffff00;color:#000;border-color:#ffff00}
-html[data-mode="dark"] .pg-sample-camp-gear #modeBtn {border-color:#e8e8ea;color:#e8e8ea;background:none}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-camp-gear #modeBtn {border-color:#e8e8ea;color:#e8e8ea;background:none}
-}
-html[data-mode="dark"] .pg-sample-camp-gear {background:#151516;color:#e8e8ea}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-camp-gear {background:#151516;color:#e8e8ea}
-}
+html.dark {--color-fg:#e8e8ea;--color-fg3:#9a9aa0;color-scheme:dark}
+html.dark body {background:#151516;color:#e8e8ea}
+html.dark .pg-sample-camp-gear p, html.dark .pg-sample-camp-gear li {color:#d8d8dc}
+html.dark .pg-sample-camp-gear a {color:#e8e8ea}
+html.dark {--color-fg:#e8e8ea;--color-fg3:#9a9aa0}
+html.dark .pg-sample-camp-gear img {border-color:#333336}
+html.dark .pg-sample-camp-gear pre {border:1px solid #333336}
+html.dark .pg-sample-camp-gear {background:#151516;color:#e8e8ea}
 </style>
 
 <div class="pg pg-sample-camp-gear">
 <div class="sg-head">
-<p><button type="button" id="modeBtn">mode: system</button></p></div>
+</div>
 
 <PairLink />
 <h1>Counting camp-gear weight as a lineage — a keifu-tui sample (fictional data)</h1>

@@ -13,41 +13,19 @@ title: "keifu-tui サンプル：会議台帳をターミナルで点検（架�
 :root {--color-fg:#151516;--color-fg3:#8a8a90}
 .pg-sample-meeting .sg-head {margin:0 0 26px}
 .pg-sample-meeting a {color:#151516}
-.pg-sample-meeting #modeBtn {font:inherit;font-size:13px;padding:8px 15px;border:1px solid #e2e2e6;border-radius:8px;background:#fff;color:#2a2a2c;cursor:pointer}
-html[data-mode="dark"] {--color-fg:#e8e8ea;--color-fg3:#9a9aa0;color-scheme:dark}
-html[data-mode="dark"] body {background:#151516;color:#e8e8ea}
-html[data-mode="dark"] .pg-sample-meeting p, html[data-mode="dark"] .pg-sample-meeting li {color:#d8d8dc}
-html[data-mode="dark"] .pg-sample-meeting a {color:#e8e8ea}
-html[data-mode="dark"] .pg-sample-meeting #modeBtn {background:#1d1d1f;color:#e8e8ea;border-color:#333336}
-html[data-mode="system"] {color-scheme:light dark}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] {--color-fg:#e8e8ea;--color-fg3:#9a9aa0}
-html[data-mode="system"] body {background:#151516;color:#e8e8ea}
-html[data-mode="system"] .pg-sample-meeting p, html[data-mode="system"] .pg-sample-meeting li {color:#d8d8dc}
-html[data-mode="system"] .pg-sample-meeting a {color:#e8e8ea}
-html[data-mode="system"] .pg-sample-meeting #modeBtn {background:#1d1d1f;color:#e8e8ea;border-color:#333336}
-}
-html[data-mode="dark"] .pg-sample-meeting img {border-color:#333336}
-html[data-mode="dark"] .pg-sample-meeting pre {border:1px solid #333336}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-meeting img {border-color:#333336}
-html[data-mode="system"] .pg-sample-meeting pre {border:1px solid #333336}
-}
-.pg-sample-meeting #modeBtn {display:inline-block;font:inherit;font-size:13px;line-height:22px;padding:6px 14px;border:1px solid currentColor;border-radius:0;background:none;color:inherit;cursor:pointer}
-.pg-sample-meeting #modeBtn:hover {background:#ffff00;color:#000;border-color:#ffff00}
-html[data-mode="dark"] .pg-sample-meeting #modeBtn {border-color:#e8e8ea;color:#e8e8ea;background:none}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-meeting #modeBtn {border-color:#e8e8ea;color:#e8e8ea;background:none}
-}
-html[data-mode="dark"] .pg-sample-meeting {background:#151516;color:#e8e8ea}
-@media (prefers-color-scheme:dark) {
-html[data-mode="system"] .pg-sample-meeting {background:#151516;color:#e8e8ea}
-}
+html.dark {--color-fg:#e8e8ea;--color-fg3:#9a9aa0;color-scheme:dark}
+html.dark body {background:#151516;color:#e8e8ea}
+html.dark .pg-sample-meeting p, html.dark .pg-sample-meeting li {color:#d8d8dc}
+html.dark .pg-sample-meeting a {color:#e8e8ea}
+html.dark {--color-fg:#e8e8ea;--color-fg3:#9a9aa0}
+html.dark .pg-sample-meeting img {border-color:#333336}
+html.dark .pg-sample-meeting pre {border:1px solid #333336}
+html.dark .pg-sample-meeting {background:#151516;color:#e8e8ea}
 </style>
 
 <div class="pg pg-sample-meeting">
 <div class="sg-head">
-<p><button type="button" id="modeBtn">mode: system</button></p></div>
+</div>
 <PairLink />
 <h1>会議台帳をターミナルで点検 ― keifu-tui サンプル（架空データ）</h1>
 <p>keifu-tui は keifu 一家のターミナルの道具です。席は点検です。</p>

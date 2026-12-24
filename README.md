@@ -42,7 +42,7 @@ curl -O https://raw.githubusercontent.com/taisukey/keifu-tui/main/examples/sampl
 npx @taisukey/keifu-tui sample-parts.json
 ```
 
-The same grammar in a browser: the [keifu live demo](https://taisukey.github.io/keifu/).
+The same grammar in a browser: the [keifu live demo](https://taisukey.github.io/keifu/demo.html).
 
 ## Install
 

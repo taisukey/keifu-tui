@@ -46,7 +46,7 @@ curl -O https://raw.githubusercontent.com/taisukey/keifu-tui/main/examples/sampl
 npx @taisukey/keifu-tui sample-parts.json
 ```
 
-同じ文法をブラウザで見るなら [keifu のライブデモ](https://taisukey.github.io/keifu/) へ。
+同じ文法をブラウザで見るなら [keifu のライブデモ](https://taisukey.github.io/keifu/demo.html) へ。
 
 ## インストール
 

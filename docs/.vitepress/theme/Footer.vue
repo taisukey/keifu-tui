@@ -11,7 +11,7 @@ const { page, theme } = useData()
 type LangMap = Record<string, { en?: string; ja?: string }>
 const NOTES = {
   en: 'Visits are counted without cookies or personal data.',
-  ja: '訪問は、クッキーも個人情報も使わずに数えています。'
+  ja: '訪問者数は、クッキーも個人情報も使わずに数えています。'
 } as const
 
 const note = computed(() => {

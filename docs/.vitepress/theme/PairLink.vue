@@ -2,29 +2,58 @@
 import { computed } from 'vue'
 import { useData, withBase } from 'vitepress'
 
-const { page } = useData()
+const { page, theme } = useData()
 
-// Filename-pair language scheme (no locale routing, URLs unchanged).
-// keifu-tui's pairs: the samples are bare = JA <-> .en = EN, and the
-// entrance pair is index.md (the EN README) <-> README.ja.md (JA).
-const PAIRS: Record<string, { cur: 'en' | 'ja'; href: string }> = {
-  'index.md': { cur: 'en', href: '/README.ja.html' },
-  'README.ja.md': { cur: 'ja', href: '/' },
-  'sample-camp-gear.md': { cur: 'ja', href: '/sample-camp-gear.en.html' },
-  'sample-camp-gear.en.md': { cur: 'en', href: '/sample-camp-gear.html' },
-  'sample-meeting.md': { cur: 'ja', href: '/sample-meeting.en.html' },
-  'sample-meeting.en.md': { cur: 'en', href: '/sample-meeting.html' }
-}
+// Language switcher for the filename-pair scheme (no locale routing,
+// URLs unchanged). Which languages the current page exists in comes
+// from theme.langMap, which config.mts builds from the actual source
+// files — only languages whose file is really there are offered, so a
+// page with no pair (the study notes, architecture-spec and measured,
+// Japanese only) shows its own language alone instead of a dead link.
+// The entrance exception (index.md EN <-> README.ja.md JA) is folded
+// into one map entry in config.mts. Map values are served paths, so
+// the rewritten docs (architecture-spec / measured / missing) are
+// matched through theme.sourceMap when relativePath is still the
+// source path.
+type LangMap = Record<string, { en?: string; ja?: string }>
+const LABELS = { en: 'English', ja: '日本語' } as const
 
-const pair = computed(() => {
-  const p = PAIRS[page.value.relativePath]
-  return p ? { current: p.cur, href: withBase(p.href) } : null
+const entries = computed(() => {
+  const rel = page.value.relativePath
+  const t = theme.value as {
+    langMap?: LangMap
+    sourceMap?: Record<string, string>
+  }
+  const map = t.langMap ?? {}
+  const servedRel = t.sourceMap?.[rel] ?? rel
+  for (const langs of Object.values(map)) {
+    for (const lang of ['en', 'ja'] as const) {
+      if (langs[lang] === servedRel || langs[lang] === rel) {
+        return (['en', 'ja'] as const)
+          .filter((l) => langs[l])
+          .map((l) => ({
+            lang: l,
+            label: LABELS[l],
+            current: l === lang,
+            href: withBase(
+              langs[l] === 'index.md'
+                ? '/'
+                : '/' + (langs[l] as string).replace(/\.md$/, '.html')
+            )
+          }))
+      }
+    }
+  }
+  return []
 })
 </script>
 
 <template>
-  <p class="pair-link" v-if="pair">
-    <template v-if="pair.current === 'en'"><b>English</b> · <a :href="pair.href">日本語</a></template>
-    <template v-else><a :href="pair.href">English</a> · <b>日本語</b></template>
+  <p v-if="entries.length" class="pair-link">
+    <template v-for="(e, i) in entries" :key="e.lang">
+      <span v-if="i"> · </span
+      ><b v-if="e.current">{{ e.label }}</b
+      ><a v-else :href="e.href">{{ e.label }}</a>
+    </template>
   </p>
 </template>

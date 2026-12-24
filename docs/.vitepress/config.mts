@@ -37,6 +37,7 @@ export default defineConfig({
     logo: { light: '/docs/logo-light.svg', dark: '/docs/logo-dark.svg' },
     search: { provider: 'local' },
     nav: [
+      { text: 'Home', link: 'https://taisukey.github.io/' },
       { text: 'Camp-gear sample', link: '/sample-camp-gear.en' },
       { text: '会議の見本', link: '/sample-meeting' },
       { text: 'studiotico.com', link: 'https://studiotico.com' }

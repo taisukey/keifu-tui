@@ -3,6 +3,7 @@ import { h } from 'vue'
 import './custom.css'
 import Footer from './Footer.vue'
 import PairLink from './PairLink.vue'
+import LangNavLink from './LangNavLink.vue'
 import PageScript from './PageScript.vue'
 export default {
   extends: DefaultTheme,
@@ -17,6 +18,7 @@ export default {
   },
   enhanceApp({ app }) {
     app.component('PairLink', PairLink)
+    app.component('LangNavLink', LangNavLink)
     app.component('PageScript', PageScript)
   }
 }

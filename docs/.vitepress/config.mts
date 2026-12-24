@@ -184,10 +184,30 @@ export default defineConfig({
     // path table, built above and read by PairLink.
     langMap,
     sourceMap,
+    // The two sample items go through the LangNavLink component so
+    // their label and target follow the current page's language
+    // (English pages get the .en samples, Japanese pages the bare
+    // ones); Home and studiotico.com are language-neutral externals.
     nav: [
       { text: 'Home', link: 'https://taisukey.github.io/' },
-      { text: 'Camp-gear sample', link: '/sample-camp-gear.en' },
-      { text: '会議の見本', link: '/sample-meeting' },
+      {
+        component: 'LangNavLink',
+        props: {
+          enText: 'Camp-gear sample',
+          jaText: 'キャンプ道具の見本',
+          enLink: '/sample-camp-gear.en',
+          jaLink: '/sample-camp-gear'
+        }
+      },
+      {
+        component: 'LangNavLink',
+        props: {
+          enText: 'Meeting-ledger sample',
+          jaText: '会議の見本',
+          enLink: '/sample-meeting.en',
+          jaLink: '/sample-meeting'
+        }
+      },
       { text: 'studiotico.com', link: 'https://studiotico.com' }
     ],
     sidebar: sidebarByKey

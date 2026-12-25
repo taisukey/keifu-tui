@@ -3,7 +3,6 @@
 @media (prefers-color-scheme: dark){.logo-dark-only{display:inline}.logo-light-only{display:none}}
 </style>
 
-<PairLink />
 
 <p align="center">
   <img class="logo-dark-only" src="./public/docs/logo-dark.svg" alt="keifu-tui logo" width="88"><img class="logo-light-only" src="./public/docs/logo-light.svg" alt="keifu-tui logo" width="88">

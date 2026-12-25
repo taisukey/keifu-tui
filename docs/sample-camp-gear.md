@@ -27,7 +27,6 @@ html.dark .pg-sample-camp-gear {background:#151516;color:#e8e8ea}
 <div class="sg-head">
 </div>
 
-<PairLink />
 <h1>キャンプ道具の重さを、系譜で数える ― keifu-tui サンプル（架空データ）</h1>
 <p>keifu-tui は keifu 一家のターミナルの道具です。席は点検です。</p>
 <ul>

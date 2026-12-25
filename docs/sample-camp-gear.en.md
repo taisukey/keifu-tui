@@ -27,7 +27,6 @@ html.dark .pg-sample-camp-gear {background:#151516;color:#e8e8ea}
 <div class="sg-head">
 </div>
 
-<PairLink />
 <h1>Counting camp-gear weight as a lineage — a keifu-tui sample (fictional data)</h1>
 <p>keifu-tui is the keifu family's terminal tool. Its seat is checking.</p>
 <ul>

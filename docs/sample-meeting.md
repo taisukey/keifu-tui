@@ -26,7 +26,6 @@ html.dark .pg-sample-meeting {background:#151516;color:#e8e8ea}
 <div class="pg pg-sample-meeting">
 <div class="sg-head">
 </div>
-<PairLink />
 <h1>会議台帳をターミナルで点検 ― keifu-tui サンプル（架空データ）</h1>
 <p>keifu-tui は keifu 一家のターミナルの道具です。席は点検です。</p>
 <ul>

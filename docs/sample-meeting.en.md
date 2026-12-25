@@ -26,7 +26,6 @@ html.dark .pg-sample-meeting {background:#151516;color:#e8e8ea}
 <div class="pg pg-sample-meeting">
 <div class="sg-head">
 </div>
-<PairLink />
 <h1>Checking a meeting ledger in the terminal — keifu-tui sample (fictional data)</h1>
 <p>keifu-tui is the terminal tool in the keifu family. Its seat is checking.</p>
 <ul>

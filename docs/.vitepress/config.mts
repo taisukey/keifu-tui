@@ -17,7 +17,10 @@ const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REWRITES: Record<string, string> = {
   'architecture-spec.md': 'docs/architecture-spec.md',
   'measured.md': 'docs/measured.md',
-  'missing.md': 'docs/missing.md'
+  'missing.md': 'docs/missing.md',
+  'architecture-spec.ja.md': 'docs/architecture-spec.ja.md',
+  'measured.ja.md': 'docs/measured.ja.md',
+  'missing.ja.md': 'docs/missing.ja.md'
 }
 const servedPath = (rel: string) => REWRITES[rel] ?? rel
 
@@ -87,10 +90,10 @@ const sourceMap: Record<string, string> = { ...REWRITES }
 
 // --- per-language sidebars -----------------------------------------------
 // The same sections and items as the old single sidebar, split by
-// language: a page lists only pages of its own language. The
-// Japanese-only pages (the two study notes) appear only in the
-// Japanese sidebar; the English docs under /docs/ (architecture
-// spec, measured, missing) appear only in the English sidebar.
+// language: a page lists only pages of its own language. Until
+// 2026-12-26 the two study notes were Japanese-only and the docs
+// under /docs/ English-only; both now exist in both languages and
+// both sidebars list the full set.
 // VitePress resolves the multi-sidebar object by '/'-segment count and,
 // among keys of equal length, in config order (first prefix match wins),
 // so keys are emitted longest-first within each segment group: suffixed
@@ -114,7 +117,9 @@ const sidebarEn = [
       { text: 'Decision: TUI renderer', link: '/DECISION-tui-renderer' },
       { text: 'Changelog', link: '/CHANGELOG' },
       { text: 'Security', link: '/SECURITY' },
-      { text: 'SKILL', link: '/skills/keifu-tui/SKILL' }
+      { text: 'SKILL', link: '/skills/keifu-tui/SKILL' },
+      { text: 'Study: Ink preview', link: '/study/ink-preview.en' },
+      { text: 'Study: TUI experimental concept', link: '/study/tui-experimental-concept.en' }
     ]
   }
 ]
@@ -128,10 +133,17 @@ const sidebarJa = [
     ]
   },
   {
-    text: 'Docs',
+    text: 'ドキュメント',
     items: [
-      { text: 'Study: Ink preview', link: '/study/ink-preview' },
-      { text: 'Study: TUI experimental concept', link: '/study/tui-experimental-concept' }
+      { text: '欠けの個数', link: '/docs/missing.ja' },
+      { text: '設計仕様', link: '/docs/architecture-spec.ja' },
+      { text: '実測', link: '/docs/measured.ja' },
+      { text: '決定：TUI レンダラー', link: '/DECISION-tui-renderer.ja' },
+      { text: '変更履歴', link: '/CHANGELOG.ja' },
+      { text: 'セキュリティ', link: '/SECURITY.ja' },
+      { text: 'SKILL', link: '/skills/keifu-tui/SKILL.ja' },
+      { text: '予習：Ink', link: '/study/ink-preview' },
+      { text: '構想：TUI experimental', link: '/study/tui-experimental-concept' }
     ]
   }
 ]

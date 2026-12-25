@@ -182,6 +182,22 @@ function pageLang(relativePath: string): 'en' | 'ja' | undefined {
 }
 
 export default defineConfig({
+
+  // Replace the default theme's sidebar with a copy whose
+  // visually-hidden aria label follows the page language
+  // (see theme/VPSidebar.vue and theme/page-lang.ts).
+  vite: {
+    resolve: {
+      alias: [
+        {
+          find: /^.*\/VPSidebar\.vue$/,
+          replacement: fileURLToPath(
+            new URL('./theme/VPSidebar.vue', import.meta.url)
+          )
+        }
+      ]
+    }
+  },
   base: '/keifu-tui/',
   title: 'keifu-tui',
   description: 'The terminal layer for keifu.',

@@ -1,3 +1,7 @@
+---
+next: false
+---
+
 # TUI experimental — 構想メモ（2026-12-09、taisukey 発案・アイデア段階）
 
 keifu-tui（公開・依存ゼロ・自作 ANSI）とは別に、**プライベート repo** で育てる実験場。

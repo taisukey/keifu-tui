@@ -1,3 +1,7 @@
+---
+next: false
+---
+
 # TUI experimental — concept memo (2026-12-09, proposed by taisukey, idea stage)
 
 A separate experimental ground, grown in a **private repo**, apart from keifu-tui (public, zero dependencies, hand-rolled ANSI).

@@ -1,3 +1,7 @@
+---
+prev: false
+---
+
 <style>
 .logo-dark-only{display:none}
 @media (prefers-color-scheme: dark){.logo-dark-only{display:inline}.logo-light-only{display:none}}

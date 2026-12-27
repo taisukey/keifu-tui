@@ -10,10 +10,24 @@ export default {
   Layout() {
     return h(DefaultTheme.Layout, null, {
       'doc-after': () => h(Footer),
-      // The language switcher sits at the top of the sidebar, so every
-      // page that has a sidebar offers the languages it exists in.
-      'sidebar-nav-before': () =>
+      // The Portal link (the family book's cover) and the language
+      // switcher sit at the top of the sidebar, so every page that has
+      // a sidebar offers the cover and the languages it exists in.
+      // The Portal link lives here, not in the sidebar data: a linked
+      // sidebar item would enter VitePress's flat prev/next list and
+      // surface as a "next" pager on pages the sidebar does not list.
+      'sidebar-nav-before': () => [
+        h(
+          'a',
+          {
+            class: 'side-portal',
+            href: 'https://taisukey.github.io/',
+            target: '_self'
+          },
+          'Portal'
+        ),
         h('div', { class: 'side-lang' }, [h(PairLink)])
+      ]
     })
   },
   enhanceApp({ app }) {

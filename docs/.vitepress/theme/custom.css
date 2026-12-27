@@ -28,6 +28,20 @@
 /* language switcher at the top of the sidebar */
 .side-lang{ padding:0 0 6px; }
 .side-lang .pair-link{ margin:0; }
+/* the Portal cover link above the switcher, in the sidebar's own
+   chapter-heading face (see theme/index.ts, sidebar-nav-before) */
+.side-portal{ display:block; padding:4px 0 2px; font-size:14px; line-height:24px; font-weight:700; color:var(--vp-c-text-1); text-decoration:none; }
+.side-portal:hover{ color:#e8a100; }
+/* family tree sidebar: the chapter holding the current page reads in
+   the family amber, so "which chapter am I in" shows at a glance.
+   has-active is the built-in class VitePress puts on the sidebar item
+   whose subtree contains the active link. */
+.VPSidebar .VPSidebarItem.level-0.has-active > .item > .text,
+.VPSidebar .VPSidebarItem.level-0.has-active > .item > .link > .text{ color:#e8a100; }
+/* Inside the book, family links are not "external": VPLink still gives
+   them the external-link class (it decides by URL), so hide the arrow
+   glyph within the sidebar only. */
+.VPSidebar .VPSidebarItem .link.vp-external-link-icon::after{ display:none; }
 
 /* language-aware nav links (LangNavLink): same face as
    VPNavBarMenuLink / VPNavScreenMenuLink of the default theme */

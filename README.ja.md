@@ -215,3 +215,5 @@ npm run build
 ## ライセンス
 
 MIT © Taisuke Yanase (Studio Tico)
+
+保守は [Studio Tico](https://studiotico.com/) が行っています。

@@ -216,3 +216,5 @@ One grammar, a renderer for each role:
 ## License
 
 MIT © Taisuke Yanase (Studio Tico)
+
+Maintained by [Studio Tico](https://studiotico.com/).

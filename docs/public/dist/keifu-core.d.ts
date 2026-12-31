@@ -150,8 +150,10 @@ export interface PathResult {
     path: string[];
     alternatives: number;
     capped: boolean;
+    reversed: boolean;
 }
-/** Shortest directed path a→b (or b→a when only that direction connects),
+/** Shortest directed path a→b (or b→a when only that direction connects;
+ *  `reversed` says the found path runs b→a, opposite to what was asked),
  *  plus how many other simple paths exist (counted up to a cap, not listed). */
 export declare function findPath(data: KeifuData, a: string, b: string): PathResult;
 export declare function searchNodes(data: KeifuData, term: string): KeifuNode[];

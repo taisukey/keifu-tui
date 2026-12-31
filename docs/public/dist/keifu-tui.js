@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 import { ReadStream } from "node:tty";
 import { VIEWS, QUERY_VERBS, QUERY_ARITY, SCHEMA_VERSION, label, fit, strWidth, charWidth, treeLines, listLines, timelineLines, graphLines, render, detail, qtyRollup, whereUsed, totalFromRoots, missingAbove, missingInRollup, loadData, validate, formatProblems, runQuery, runDiff, diffData, diffIsEmpty, mergeDiff, } from "./keifu-core.js";
 export * from "./keifu-core.js";
-export const VERSION = "0.15.0";
+export const VERSION = "0.16.0";
 const visLen = (s) => strWidth(s);
 export const DETAIL_TABS = ["detail", "needs", "used-by"];
 const NEEDS_CAP = 12;
@@ -430,8 +430,37 @@ export function parseArgs(argv) {
 }
 const HELP = `keifu-tui — the terminal layer for keifu
 
-Usage:
-  keifu-tui <data.json> [--view tree|list|timeline|graph] [--print] [--no-splash]
+Non-interactive use (scripts, CI, pipes) — read-only, no TTY needed:
+  keifu-tui <data.json> --print [--view tree|list|timeline|graph] [--json]
+    Print one view as plain text and exit. --json shapes the output
+    as JSON instead. Without a TTY this is what happens anyway:
+    the TUI never starts and the view is printed.
+  keifu-tui <data.json> --query <verb> [args] [--json]
+    verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
+           search <term> | roots | leaves | stats
+           where-used <id> | qty <id> [--of <part>]
+             (direct users / quantity roll-up / one part's count)
+    Queries are read-only.
+    qty also takes --format csv (id,label,qty; every row, for sheets);
+    --format csv and --json cannot be combined.
+  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code] [--print]
+    Show added / removed / changed nodes and edges. Read-only.
+    Nodes and edges only: events/dates changes (and meta beyond
+    code/note/role) are not shown.
+    In a terminal it opens the merged tree with + / - / ~ marks;
+    piped, it prints a summary list instead. --print shows the
+    marked tree as plain text either way.
+    --exit-code makes --diff exit 1 when there are differences.
+  Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
+  Output to a pipe carries no colour codes, with or without NO_COLOR;
+  NO_COLOR and TERM=dumb also keep terminal output plain.
+  Exit codes: 0 ok · 1 data or query error · 2 usage error.
+    --diff exits 0 when the comparison ran, differences or not
+    (unless --exit-code is given).
+
+Interactive use:
+  keifu-tui <data.json> [--view tree|list|timeline|graph] [--no-splash]
+    Open the TUI in a terminal. Without a TTY it behaves as --print.
   keifu-tui <data.json> --select-out <file>
     Interactive only. On quit (q / menu Quit) the selected node is
     written to <file> as one line of JSON, mode 600, atomically:
@@ -443,34 +472,15 @@ Usage:
     (128+SIGINT; SIGTERM 143, SIGHUP 129). Combining it
     with --query/--print/--json/--diff is a usage error. A symlink at
     <file> is refused by name, never followed.
-  keifu-tui <data.json> --query <verb> [args] [--json]
-    verbs: ancestors <id> | descendants <id> | path <id> <id> | node <id>
-           search <term> | roots | leaves | stats
-           where-used <id> | qty <id> [--of <part>]
-             (direct users / quantity roll-up / one part's count)
-    --json also shapes --print output. Queries are read-only.
-    qty also takes --format csv (id,label,qty; every row, for sheets);
-    --format csv and --json cannot be combined.
-  keifu-tui --diff <a.json> <b.json> [--json] [--exit-code] [--print]
-    Show added / removed / changed nodes and edges. Read-only.
-    Nodes and edges only: events/dates changes (and meta beyond
-    code/note/role) are not shown.
-    In a terminal it opens the merged tree with + / - / ~ marks;
-    --print shows the same marked tree as plain text.
-    --exit-code makes --diff exit 1 when there are differences.
   keifu-tui --completions bash|zsh|fish
-  keifu-tui --version
     Print a shell completion script.
+  keifu-tui --version
+    Print the version.
 
-  Use - as the file to read from stdin:  cat bom.json | keifu-tui - --print
-  NO_COLOR turns colour off; TERM=dumb falls back to plain text.
   --theme hc (or KEIFU_THEME=hc) is the one high-contrast theme:
   white on black, yellow as the only accent. NO_COLOR wins over it.
   Malformed data (duplicate ids, dangling edges, cycles) is reported
   by name and nothing is drawn.
-
-Exit codes: 0 ok · 1 data or query error · 2 usage error.
-  --diff exits 0 when the comparison ran, differences or not.
 
 Keys (interactive TUI):
   Tab / 1-4   switch view      ↑↓ / j k   move selection
@@ -484,8 +494,6 @@ Keys (interactive TUI):
   [ / ]       right pane: detail / needs / used-by
   s           replay splash    h          help
   q           quit
-
-Without a TTY (or with --print) it is a plain CLI: one view as text.
 
 Data: the keifu grammar — { grammar?, nodes, edges, events?, dates? } JSON,
   or CSV (header id,label,kind,group,day,parent,qty,code,note).

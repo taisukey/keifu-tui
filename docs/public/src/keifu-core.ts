@@ -650,14 +650,15 @@ export function ancestors(data: KeifuData, id: string): QueryHit[] { return walk
 /** Everything that hangs below `id` (edges walked downward). */
 export function descendants(data: KeifuData, id: string): QueryHit[] { return walk(data, id, false); }
 
-export interface PathResult { path: string[]; alternatives: number; capped: boolean }
+export interface PathResult { path: string[]; alternatives: number; capped: boolean; reversed: boolean }
 
-/** Shortest directed path a→b (or b→a when only that direction connects),
+/** Shortest directed path a→b (or b→a when only that direction connects;
+ *  `reversed` says the found path runs b→a, opposite to what was asked),
  *  plus how many other simple paths exist (counted up to a cap, not listed). */
 export function findPath(data: KeifuData, a: string, b: string): PathResult {
   requireNode(data, a);
   requireNode(data, b);
-  if (a === b) return { path: [a], alternatives: 0, capped: false };
+  if (a === b) return { path: [a], alternatives: 0, capped: false, reversed: false };
   const { children } = index(data);
   const bfs = (from: string, to: string): string[] | undefined => {
     const prev = new Map<string, string>([[from, ""]]);
@@ -733,11 +734,11 @@ export function findPath(data: KeifuData, a: string, b: string): PathResult {
   let path = bfs(a, b);
   let dir: [string, string] = [a, b];
   if (!path) { path = bfs(b, a); dir = [b, a]; }
-  if (!path) return { path: [], alternatives: 0, capped: false };
+  if (!path) return { path: [], alternatives: 0, capped: false, reversed: false };
   // Count one past the display cap so exactly 100 paths reads "99 other
   // paths", not "99+": capped means strictly more than shown.
   const total = countPaths(dir[0], dir[1], 100);
-  return { path, alternatives: Math.min(total, 100) - 1, capped: total > 100 };
+  return { path, alternatives: Math.min(total, 100) - 1, capped: total > 100, reversed: dir[0] === b };
 }
 
 export function searchNodes(data: KeifuData, term: string): KeifuNode[] {
@@ -846,14 +847,16 @@ export function runQuery(data: KeifuData, verb: QueryVerb, args: string[], json:
       const r = findPath(data, a, b);
       if (json) {
         return JSON.stringify({
-          schema: SCHEMA_VERSION, query: "path", from: a, to: b, path: r.path,
+          schema: SCHEMA_VERSION, query: "path", from: a, to: b, ...(r.reversed ? { reversed: true } : {}), path: r.path,
           edges: r.path.slice(1).map((to, i) => ({ from: r.path[i], to })),
           alternatives: r.alternatives, capped: r.capped,
         }, null, 1);
       }
       if (!r.path.length) return `no path between ${a} and ${b}`;
       const alt = r.alternatives ? `; ${r.alternatives}${r.capped ? "+" : ""} other path${r.alternatives === 1 ? "" : "s"}` : "";
-      return [fit(r.path.join(" → "), width).trimEnd(), `shortest, ${r.path.length - 1} edges${alt}`].join("\n");
+      const lines = [fit(r.path.join(" → "), width).trimEnd(), `shortest, ${r.path.length - 1} edges${alt}`];
+      if (r.reversed) lines.push(`no path ${a} → ${b}; found ${b} → ${a} instead`);
+      return lines.join("\n");
     }
     case "node": {
       const node = requireNode(data, args[0]!);

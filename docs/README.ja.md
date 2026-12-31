@@ -75,6 +75,22 @@ cat data.json | keifu-tui - --print       # - は標準入力
 keifu-tui data.json --select-out sel.json # 選んだノードをファイルで返す
 ```
 
+### 画面なしで使う：スクリプト・CI・パイプ
+
+読み取り専用の顔は、端末が無くても全部動きます——CI ジョブの中でも、SSH 越しでも、パイプの中でも。
+
+- TTY は不要で、標準出力がパイプなら TUI は始まりません。
+- パイプ出力に色コードは混ざりません（`NO_COLOR` の有無によらず）。繰り返し実行しても、出力のバイト列は毎回同じです。
+- 終了コードが契約です：`0` 正常／`1` データ・質問のエラー／`2` 使い方のエラー。`--diff --exit-code` で「系譜が変わった」を終了コード `1` にでき、ジョブの門番に使えます。
+- `-` は標準入力からデータを読みます。`--print` でも `--query` でも使えます。
+
+```sh
+keifu-tui data.json --query stats --json    # 機械可読の要約
+keifu-tui data.json --print --view list     # 1ビューを素のテキストで
+keifu-tui --diff a.json b.json --exit-code  # 系譜が変わっていたら終了コード 1
+cat data.json | keifu-tui - --query roots   # 質問でも標準入力が使えます
+```
+
 ### 質問する：`--query`
 
 エージェント向けの道具面です。読み取り専用の質問で、動詞は人が聞く形の10個です。

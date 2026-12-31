@@ -156,6 +156,23 @@ test("query: path is the shortest one, alternatives counted not listed", () => {
   assert.deepEqual(findPath(data, "gsk", "blt").path, []);
 });
 
+test("query: path found in reverse carries reversed, forward carries nothing", () => {
+  const fwd = JSON.parse(runQuery(data, "path", ["proj", "clip"], true));
+  assert.equal("reversed" in fwd, false);
+  assert.deepEqual(fwd.path, ["proj", "eng", "pst", "clip"]);
+  const rev = JSON.parse(runQuery(data, "path", ["clip", "proj"], true));
+  assert.equal(rev.reversed, true);
+  assert.equal(rev.from, "clip");
+  assert.equal(rev.to, "proj");
+  assert.deepEqual(rev.path, ["proj", "eng", "pst", "clip"]);
+  assert.deepEqual(rev.edges[0], { from: "proj", to: "eng" });
+  assert.equal(findPath(data, "proj", "clip").reversed, false);
+  assert.equal(findPath(data, "clip", "proj").reversed, true);
+  assert.equal(findPath(data, "gsk", "blt").reversed, false);
+  assert.match(runQuery(data, "path", ["clip", "proj"], false), /no path clip → proj; found proj → clip instead/);
+  assert.ok(!runQuery(data, "path", ["proj", "clip"], false).includes("instead"));
+});
+
 test("query: search, roots, leaves, stats", () => {
   assert.deepEqual(searchNodes(data, "pist").map((n) => n.id), ["pst"]);
   assert.deepEqual(searchNodes(data, "ENG").map((n) => n.id), ["eng"]);
@@ -741,12 +758,12 @@ test("0.10.1: importing /core from a lookalike wrapper name does not run the CLI
   writeFileSync(wrapper, `import { VERSION } from ${JSON.stringify(join(root, "dist/keifu-tui.js"))};\nconsole.log("wrapper ran", VERSION);\n`);
   try {
     const out = execFileSync(process.execPath, [wrapper], { encoding: "utf8" });
-    assert.match(out, /wrapper ran 0\.15\.0/);
+    assert.match(out, /wrapper ran 0\.16\.0/);
     assert.ok(!out.includes("Usage:"), "CLI help must not print on import");
   } finally { unlinkSync(wrapper); }
   // the real CLI still runs
   const out = execFileSync(process.execPath, [join(root, "dist/keifu-tui.js"), "--version"], { encoding: "utf8" });
-  assert.equal(out.trim(), "keifu-tui 0.15.0");
+  assert.equal(out.trim(), "keifu-tui 0.16.0");
 });
 
 test("0.10.1: diff marks are per-edge, with ×old→×new, node marks stay node-only", () => {
@@ -1118,7 +1135,7 @@ test("検品3: diff ~ mark lands on the parallel edge that actually changed", ()
 
 test("検品4: path to self is the zero-edge path; exactly 100 paths is not capped", () => {
   const d = { nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [{ from: "a", to: "b" }] };
-  assert.deepEqual(findPath(d, "a", "a"), { path: ["a"], alternatives: 0, capped: false });
+  assert.deepEqual(findPath(d, "a", "a"), { path: ["a"], alternatives: 0, capped: false, reversed: false });
   assert.match(runQuery(d, "path", ["a", "a"], false), /shortest, 0 edges/);
   const layered = (mids) => {
     const nodes = [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges = [];
@@ -1750,4 +1767,15 @@ test("0.15.0: the context footer fits the terminal width, Japanese labels includ
   const s = contextFooterText("examples/sample-meeting.json", "tree", 2, 13, sel, 24);
   assert.ok(sw2(s) <= 24, `width ${sw2(s)} <= 24`);
   assert.ok(s.startsWith(" examples/sample-me"));
+});
+
+test("help: non-interactive use leads, interactive use follows", () => {
+  const out = execFileSync("node", [join(root, "dist/keifu-tui.js"), "--help"], { encoding: "utf8" });
+  const ni = out.indexOf("Non-interactive use (scripts, CI, pipes)");
+  const ia = out.indexOf("Interactive use:");
+  assert.ok(ni > 0, "non-interactive section present");
+  assert.ok(ia > ni, "interactive section after non-interactive");
+  for (const s of ["--print", "--query <verb>", "--diff", "Exit codes: 0 ok", "no colour codes"]) {
+    assert.ok(out.includes(s), `help mentions ${s}`);
+  }
 });

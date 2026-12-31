@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## 0.16.0 (2027-01-01)
+
+- `--query path` now says when the path it found runs the other
+  way. The JSON result gains `"reversed": true` when the found
+  path is the reverse of the one asked for; forward results are
+  unchanged and carry no such field. The plain output adds one
+  line naming the direction that was found, e.g.
+  `no path clip → proj; found proj → clip instead`.
+  `from` / `to` and the path itself keep the
+  requested order, so existing consumers are unaffected.
+
+- Non-interactive use is now the front face. `--help` leads with
+  a "Non-interactive use (scripts, CI, pipes)" section, and both
+  READMEs gained a "Without the screen" section stating the
+  guarantees: no TTY needed, no colour codes in piped output
+  (with or without `NO_COLOR`), byte-identical repeated output,
+  the exit-code contract (`0` ok, `1` data or query error, `2`
+  usage error, `--diff --exit-code` for change gating) and stdin
+  via `-`. No behaviour changed; the surface is documented as it
+  already worked and pinned by tests.
+
 ## 0.15.0 (2026-12-23)
 
 - Context footer in interactive mode: a faint line under the

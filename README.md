@@ -68,6 +68,22 @@ cat data.json | keifu-tui - --print       # - reads stdin
 keifu-tui data.json --select-out sel.json # hand the chosen node back as a file
 ```
 
+### Without the screen: scripts, CI, pipes
+
+Every read-only face works with no terminal at all — in a CI job, over SSH, or in a pipe:
+
+- No TTY is needed, and the TUI never starts when stdout is piped.
+- Piped output carries no colour codes, with or without `NO_COLOR`. Repeated runs print identical bytes.
+- Exit codes are the contract: `0` ok, `1` data or query error, `2` usage error. `--diff --exit-code` turns "the lineage changed" into exit `1`, so a job can gate on it.
+- `-` reads the data from stdin, for `--print` and `--query` alike.
+
+```sh
+keifu-tui data.json --query stats --json    # machine-readable summary
+keifu-tui data.json --print --view list     # one view as plain text
+keifu-tui --diff a.json b.json --exit-code  # exit 1 when the lineage changed
+cat data.json | keifu-tui - --query roots   # stdin works for queries too
+```
+
 ### Ask: `--query`
 
 The agent tool surface. Read-only questions, named as a person would ask them. Ten verbs:
